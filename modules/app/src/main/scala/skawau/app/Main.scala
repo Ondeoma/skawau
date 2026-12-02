@@ -100,7 +100,11 @@ object Main extends IOApp.Simple {
         all = rateLimited(rest <+> new McpRoutes(rest, sess, cfg.api.publicUrl).routes, rate)
         // ビルド済みの画面の配信。存在しないパスは index.html（SPA）
         app = SecurityHeaders(headerPolicy)(cfg.staticDir.fold(all)(d =>
-          all <+> Spa.routes(d, Spa.startsWith("api", "auth", "dav", "onlyoffice", "oauth", "mcp", "healthz"))
+          all <+> Spa.routes(
+            d,
+            Spa.startsWith("api", "auth", "dav", "onlyoffice", "oauth", "mcp", "healthz"),
+            appNames = sess.appNames
+          )
         ))
         // バックエンドの要求をトレース・メトリクス・アクセスログにする（画面のファイル・/healthz は除く）
         httpApp <- HttpTelemetry(
