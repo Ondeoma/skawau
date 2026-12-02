@@ -102,6 +102,7 @@ def sideClass = Store.sideOpen.mapC(o => if (o) "side open" else "side")
         <RouterLink to="/settings">個人設定・WebDAV</RouterLink>
         <RouterLink to="/notifications">通知</RouterLink>
         <RouterLink v-if="Store.isAdmin" to="/admin">管理</RouterLink>
+        <AccountSwitcher />
         <a href="#" @click.prevent="logout()">ログアウト</a>
       </div>
     </div>

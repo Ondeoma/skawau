@@ -1,4 +1,4 @@
 package skawau.web.parts
 
 // sbirds-lib の画面の部品（.st からは skawau.web.parts.* として見える）
-export sbirds.web.parts.{Avatar, Combo, DialogHost, Modal, PushToggle, ToastHost}
+export sbirds.web.parts.{AccountSwitcher, Avatar, Combo, DialogHost, Modal, PushToggle, ToastHost}
