@@ -70,7 +70,7 @@ def viewing(s: State) = s.editing.mapC(!_)
     <div v-if="is(props, FileKind.Text)" class="text">
       <p v-if="hasError(s)" class="error">{{ s.error }}</p>
       <template v-else>
-        <div v-if="canEdit(props)" class="row bar">
+        <div v-if="canEdit(props)" class="row tools">
           <span class="grow"></span>
           <button v-if="viewing(s)" class="small" @click="edit(s)">✏️ 編集</button>
           <template v-if="s.editing">
@@ -90,6 +90,6 @@ def viewing(s: State) = s.editing.mapC(!_)
 .img { max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 6px; }
 .media { max-width: 100%; max-height: 78vh; background: #000; border-radius: 6px; }
 .pdf { width: 100%; height: 78vh; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
-.text { width: 100%; }
-.bar { margin-bottom: .4rem; }
+.text { width: 100%; align-self: flex-start; }
+.tools { margin-bottom: .4rem; }
 </style>
