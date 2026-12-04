@@ -17,13 +17,16 @@ final class SessionAuth(users: UserStore, cfg: ApiConfig) {
 
   private val cookie = new SessionCookie(cfg.cookieName, cfg.cookieSecure, cfg.sessionTtl)
 
-  private def isAdmin(u: User, gs: List[Group]) = u.isAdmin || gs.exists(g => cfg.adminGroups.contains(g.name))
+  private def session(u: User, gs: List[Group], via: AuthVia = AuthVia.Session): AuthSession = {
+    val admin = u.isAdmin || gs.exists(g => cfg.adminGroups.contains(g.name))
+    AuthSession(u, gs, admin, via, isGuest = !admin && gs.exists(g => cfg.guestGroups.contains(g.name)))
+  }
 
   private def byKey(token: String, dav: Boolean, mcp: Boolean = false): IO[Option[AuthSession]] =
     users.findKey(Crypto.sha256(token), Instant.now()).map(_.collect {
       // 外部のサービスとの連携で発行したキー（OAuth）は WebDAV には使えない
       case (u, gs, kid, scopes, oauth) if !(dav && oauth) =>
-        AuthSession(u, gs, isAdmin(u, gs), AuthVia.ApiKey(kid, scopes.flatMap(Scope.parse).toSet, dav, mcp))
+        session(u, gs, AuthVia.ApiKey(kid, scopes.flatMap(Scope.parse).toSet, dav, mcp))
     })
 
   def fromRequest(req: Request[IO]): IO[Option[AuthSession]] =
@@ -40,7 +43,7 @@ final class SessionAuth(users: UserStore, cfg: ApiConfig) {
         cookie.hash(req) match {
           case None => IO.pure(None)
           case Some(hash) =>
-            users.findSession(hash, Instant.now()).map(_.map((u, gs) => AuthSession(u, gs, isAdmin(u, gs))))
+            users.findSession(hash, Instant.now()).map(_.map((u, gs) => session(u, gs)))
         }
     }
 
@@ -60,7 +63,7 @@ final class SessionAuth(users: UserStore, cfg: ApiConfig) {
   def sameOrigin(req: Request[IO]): Boolean = Csrf.fromOwnScreen(req, csrf)
 
   def sessionFor(userId: UUID): IO[Option[AuthSession]] =
-    users.withGroups(userId).map(_.map((u, gs) => AuthSession(u, gs, isAdmin(u, gs))))
+    users.withGroups(userId).map(_.map((u, gs) => session(u, gs)))
 
   private def bearer(req: Request[IO]): Option[String] = HttpParts.bearer(req).filter(ApiKeys.looksLike)
 

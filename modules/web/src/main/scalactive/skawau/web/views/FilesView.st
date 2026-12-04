@@ -36,10 +36,13 @@ def load(s: State, props: Props): Unit =
     case Failure(e) => s.error := e.getMessage
   }
 
-def mounted(s: State, props: Props): Unit = {
-  load(s, props)
-  watch(Store.tick, false)((_, _) => load(s, props))
-}
+def mounted(s: State, props: Props): Unit =
+  // 外部の人の自分のルートは空で使えないので、共有されたものを開く
+  if (props.folderId.isEmpty && Store.isGuest.v) Router.go("/shared")
+  else {
+    load(s, props)
+    watch(Store.tick, false)((_, _) => load(s, props))
+  }
 
 def folder(s: State) = s.data.mapC(_.map(_.folder))
 def folderId(s: State): Option[UUID] = s.data.v.map(_.folder.id)

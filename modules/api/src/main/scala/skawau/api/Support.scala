@@ -17,6 +17,7 @@ import scala.concurrent.duration.*
 final case class OfficeConfig(url: String, internalUrl: String, appUrl: String, secret: String)
 
 final case class ApiConfig(adminGroups: Set[String],
+                           guestGroups: Set[String] = Set.empty,
                            cookieSecure: Boolean,
                            publicUrl: String,
                            appSecret: String,

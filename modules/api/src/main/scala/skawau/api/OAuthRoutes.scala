@@ -113,11 +113,14 @@ final class OAuthRoutes(oauth: OAuthStore,
     )
 
   private def postUsersLookup(req: Request[IO]): IO[Response[IO]] =
-    authed(req)(_ =>
+    authed(req)(s =>
       body[Json](req) { j =>
-        val emails = j.hcursor.get[List[String]]("emails").getOrElse(Nil).map(_.trim.toLowerCase).filter(_.contains(
-          "@"
-        )).distinct
+        // 外部の人はメールアドレスから社内の人を引けない
+        val emails = if s.isGuest then Nil
+        else
+          j.hcursor.get[List[String]]("emails").getOrElse(Nil).map(_.trim.toLowerCase).filter(_.contains(
+            "@"
+          )).distinct
         if emails.size > 100 then err(ErrorCode.LookupEmailsTooMany)
         else
           oauth.usersByEmail(emails).flatMap(rows =>

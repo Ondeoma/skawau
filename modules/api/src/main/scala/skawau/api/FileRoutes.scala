@@ -284,7 +284,11 @@ final class FileRoutes(files: FileService,
     )
 
   private def getSharees(req: Request[IO]): IO[Response[IO]] =
-    authed(req)(s => users.sharees(param(req, "q").getOrElse(""), s.userId).flatMap(Ok(_)))
+    authed(req)(s =>
+      // 外部の人には社内の人・グループを見せない（共有もできないので候補は要らない）
+      if s.isGuest then Ok(ShareeDto(Nil, Nil))
+      else users.sharees(param(req, "q").getOrElse(""), s.userId).flatMap(Ok(_))
+    )
 
   private def getFileShares(req: Request[IO], id: UUID): IO[Response[IO]] =
     authed(req)(s =>

@@ -77,6 +77,7 @@ def userName = Store.me.mapC(_.map(_.name).getOrElse(""))
 def unreadLabel = Store.unread.mapC(u => if (u.unread > 99) "99+" else u.unread.toString)
 def hasUnread = Store.unread.mapC(_.unread > 0)
 def loggedIn = Store.me.mapC(_.isDefined)
+def showQuota = Store.me.mapC(_.exists(!_.isGuest))
 def quotaText = Store.me.mapC(_.map(m => Fmt.quota(m.quota)).getOrElse(""))
 def quotaStyle = Store.me.mapC(_.map(m => s"width: ${math.max(2, Fmt.quotaPercent(m.quota))}%").getOrElse("width: 0"))
 def quotaClass = Store.me.mapC(_.map(m => Fmt.quotaPercent(m.quota)).map(p => if (p >= 95) "bar full" else if (p >= 80) "bar warn" else "bar").getOrElse("bar"))
@@ -109,17 +110,17 @@ def sideClass = Store.sideOpen.mapC(o => if (o) "side open" else "side")
   </header>
   <div v-if="framed" class="shell">
     <nav :class="sideClass" @click="Store.sideOpen := false">
-      <RouterLink to="/files" :class="filesClass"><span class="ic">📁</span>すべてのファイル</RouterLink>
+      <RouterLink v-if="Store.notGuest" to="/files" :class="filesClass"><span class="ic">📁</span>すべてのファイル</RouterLink>
       <RouterLink to="/search" class="only-sp" active-class="active"><span class="ic">🔍</span>検索</RouterLink>
       <RouterLink to="/recent" active-class="active"><span class="ic">🕘</span>最近</RouterLink>
       <RouterLink to="/favorites" active-class="active"><span class="ic">⭐</span>お気に入り</RouterLink>
       <div class="sep"></div>
       <RouterLink to="/shared" active-class="active"><span class="ic">👥</span>共有されたもの</RouterLink>
-      <RouterLink to="/shared-by-me" active-class="active"><span class="ic">🔗</span>共有したもの</RouterLink>
+      <RouterLink v-if="Store.notGuest" to="/shared-by-me" active-class="active"><span class="ic">🔗</span>共有したもの</RouterLink>
       <div class="sep"></div>
       <RouterLink to="/activity" active-class="active"><span class="ic">📰</span>アクティビティ</RouterLink>
       <RouterLink to="/trash" active-class="active"><span class="ic">🗑️</span>ごみ箱</RouterLink>
-      <div v-if="loggedIn" class="quota">
+      <div v-if="showQuota" class="quota">
         <div>容量: {{ quotaText }}</div>
         <div v-if="hasLimit" :class="quotaClass"><span :style="quotaStyle"></span></div>
       </div>

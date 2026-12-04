@@ -36,6 +36,10 @@ object Store {
 
   def myId: Option[UUID] = me.v.map(_.id)
   def isAdmin = me.mapC(_.exists(_.isAdmin))
+
+  /** 外部の人（共有されたものだけを使う. 自分のルート・共有したもの・容量は出さない） */
+  def isGuest = me.mapC(_.exists(_.isGuest))
+  def notGuest = isGuest.mapC(!_)
   def office: Option[OfficeInfoDto] = config.v.flatMap(_.office)
 
   /** 自分の情報（容量の使用量を含む）を読み直す. */

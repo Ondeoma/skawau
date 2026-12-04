@@ -7,6 +7,7 @@ import cats.syntax.all.*
 import doobie.implicits.*
 import munit.CatsEffectSuite
 import skawau.core.*
+import skawau.shared.Perm
 
 import java.util.UUID
 
@@ -92,6 +93,24 @@ class StoreSpec extends CatsEffectSuite {
       cs <- e.nodes.crumbs(vb, List(f))
       _ = assertEquals(cs(f.id)._1.map(_.id), List(dir.id, sub.id, f.id)) // 共有の起点から
       _ = assert(cs(f.id)._2)
+    } yield ()
+  }
+
+  withDb("外部の人は自分の持ち物も見るだけで、共有されたものは共有の権限どおり") { e =>
+    for {
+      a <- user(e, "共有する人")
+      g <- user(e, "外部の人")
+      groot <- e.nodes.root(g.id)
+      vg = Viewer(g.id, Nil, guest = true)
+      own <- e.nodes.access(vg, groot.id)
+      _ = assertEquals(own.map(_._2), Some(Access.View))
+      root <- e.nodes.root(a.id)
+      dir <- ok(e.nodes.createFolder(root, "外部と共有", actor(a)))
+      _ <- ok(e.shares.create(dir.id, a.id, "user", Some(g.id), None, "edit", None, None, None, None))
+      ad <- e.nodes.access(vg, dir.id)
+      _ = assertEquals(ad.map(_._2), Some(Access.Edit))
+      dto <- e.nodes.dto(vg, groot.id)
+      _ = assertEquals(dto.map(_.perm), Some(Perm.View))
     } yield ()
   }
 

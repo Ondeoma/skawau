@@ -10,6 +10,10 @@ import sbirds.storage.S3Config
 /** 設定は環境変数から読む。 */
 object Config {
 
+  /** カンマ区切りのグループ名。 */
+  private def groups(name: String): Set[String] =
+    opt(name).map(_.split(',').map(_.trim).filter(_.nonEmpty).toSet).getOrElse(Set.empty)
+
   /** ONLYOFFICE_URL を設定したときだけ有効。JWT の秘密は Document Server の JWT_SECRET と同じ値。 */
   private def office(pub: String): Either[String, Option[OfficeConfig]] =
     opt("ONLYOFFICE_URL") match {
@@ -61,7 +65,8 @@ object Config {
       db = DbConfig(dbUrl, dbUser, dbPass, int("DATABASE_POOL_SIZE").getOrElse(10)),
       oidc = oidc,
       api = ApiConfig(
-        adminGroups = opt("ADMIN_GROUPS").map(_.split(',').map(_.trim).filter(_.nonEmpty).toSet).getOrElse(Set.empty),
+        adminGroups = groups("ADMIN_GROUPS"),
+        guestGroups = groups("GUEST_GROUPS"),
         cookieSecure = pub.startsWith("https://"),
         publicUrl = pub,
         appSecret = secret,

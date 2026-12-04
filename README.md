@@ -93,6 +93,7 @@ Docker で動かす例（アプリ・DB・S3 互換ストレージ・ONLYOFFICE�
 | `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | OIDC。Redirect URI は `${PUBLIC_URL}/auth/callback`。ログアウトでは IdP からもログアウトし、`${PUBLIC_URL}/` に戻る（sruru 以外の IdP では、この戻り先も登録する） |
 | `OIDC_GROUPS_CLAIM` | 所属グループのクレーム名（既定 `groups`）。グループへの共有に使う |
 | `ADMIN_GROUPS` | システム管理者にするグループ（カンマ区切り）。画面からも管理者を付けられる |
+| `GUEST_GROUPS` | 外部の人にするグループ（カンマ区切り。管理者は除く）。共有されたものだけを使い、自分のルートには作れない（共有・公開リンクも作れない）。共有の相手の候補とメールアドレスからの検索は空を返す |
 | `APP_SECRET` | 16文字以上の秘密の値（公開リンクの Cookie・Document Server に渡す URL の署名） |
 | `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` / `S3_REGION` / `S3_PATH_STYLE` | ファイルの中身の保存先（必須） |
 | `ONLYOFFICE_URL` | ブラウザから見た Document Server の URL（未設定なら ONLYOFFICE 連携なし。Office 文書はダウンロードだけ） |

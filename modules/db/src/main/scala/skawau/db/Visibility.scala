@@ -6,11 +6,11 @@ import doobie.postgres.implicits.*
 
 import java.util.UUID
 
-/** 見ている人（権限の判定に使う）。 */
-final case class Viewer(userId: UUID, groupIds: List[UUID])
+/** 見ている人（権限の判定に使う）。guest（外部の人）は自分の持ち物も見るだけ（作成・共有・名前の変更などはできない）。 */
+final case class Viewer(userId: UUID, groupIds: List[UUID], guest: Boolean = false)
 
 object Viewer {
-  def of(s: skawau.core.AuthSession): Viewer = Viewer(s.userId, s.groupIds)
+  def of(s: skawau.core.AuthSession): Viewer = Viewer(s.userId, s.groupIds, s.isGuest)
 }
 
 /** 共有による見え方の判定（ファイル・変更履歴のストアで共通）。共有の別名は s。 */

@@ -62,9 +62,10 @@ final class NodeStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   import Visibility.toViewer
 
-  /** 見ている人の権限（owner / edit / view / null）。 */
+  /** 見ている人の権限（owner / edit / view / null）。外部の人は自分の持ち物も view。 */
   private def permFr(v: Viewer): Fragment =
-    fr"case when n.owner_id = ${v.userId} then 'owner' else (select case when bool_or(s.permission = 'edit') then 'edit' when count(*) > 0 then 'view' end" ++
+    fr"case when n.owner_id = ${v.userId} then" ++ Fragment.const(if v.guest then "'view'" else "'owner'") ++
+      fr"else (select case when bool_or(s.permission = 'edit') then 'edit' when count(*) > 0 then 'view' end" ++
       fr"from share s where s.node_id = any(n.ancestors || n.id) and" ++ toViewer(v) ++ fr") end"
 
   private def selectDto(v: Viewer): Fragment =

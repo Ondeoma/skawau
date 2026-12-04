@@ -50,8 +50,15 @@ enum AuthVia {
     mcp: Boolean = false)
 }
 
-/** 認証済みの利用者。isAdmin はシステム管理者（ADMIN_GROUPS の所属、または画面で管理者にしたユーザー）。 */
-final case class AuthSession(user: User, groups: List[Group], isAdmin: Boolean, via: AuthVia = AuthVia.Session) {
+/**
+ * 認証済みの利用者。isAdmin はシステム管理者（ADMIN_GROUPS の所属、または画面で管理者にしたユーザー）。
+ * isGuest は外部の人（GUEST_GROUPS の所属. 管理者は除く）: 共有されたものだけを使い、自分の持ち物は見るだけ・共有の相手の候補は出ない。
+ */
+final case class AuthSession(user: User,
+                             groups: List[Group],
+                             isAdmin: Boolean,
+                             via: AuthVia = AuthVia.Session,
+                             isGuest: Boolean = false) {
 
   def userId: UUID = user.id
   def groupIds: List[UUID] = groups.map(_.id)

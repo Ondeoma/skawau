@@ -178,7 +178,17 @@ final class UserRoutes(users: UserStore,
 
   private def me(s: AuthSession): IO[MeDto] =
     files.quota(s.user).map(q =>
-      MeDto(s.user.id, s.user.name, s.user.email, s.user.avatarUrl, s.isAdmin, s.viaString, s.scopeStrings, q)
+      MeDto(
+        s.user.id,
+        s.user.name,
+        s.user.email,
+        s.user.avatarUrl,
+        s.isAdmin,
+        s.viaString,
+        s.scopeStrings,
+        q,
+        isGuest = s.isGuest
+      )
     )
 
 }

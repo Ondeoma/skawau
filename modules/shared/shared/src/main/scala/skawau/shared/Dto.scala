@@ -91,7 +91,9 @@ final case class MeDto(
   scopes: List[String],
   quota: QuotaDto,
   /** sbirds のアプリの表示名（slug → 名前. sruru の ID トークンから. 自身は "_self"） */
-  appNames: Map[String, String] = Map.empty) derives Encoder.AsObject, Decoder
+  appNames: Map[String, String] = Map.empty,
+  /** 外部の人（共有されたものだけを使う） */
+  isGuest: Boolean = false) derives Encoder.AsObject, Decoder
 
 final case class UpdateMeReq(name: Option[String]) derives Encoder.AsObject, Decoder
 
