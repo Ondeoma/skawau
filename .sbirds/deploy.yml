@@ -9,3 +9,5 @@ preview:
   env:
     DEV_LOGIN: "true"
     APP_SECRET: "${random}"
+    # 連携の相手（smoke.sh の OAuth の項目が使う）. scripts/dev-env.sh と同じ開発用の値
+    OAUTH_CLIENTS: '[{"id":"skea","secret":"skea-dev-secret-0123456789","redirectUri":"http://localhost:8090/api/integrations/skawau/callback","name":"skea"},{"id":"skiwi","secret":"skiwi-dev-secret-0123456789","redirectUri":"http://localhost:5173/api/integrations/skawau/callback","name":"skiwi"},{"id":"skaka","secret":"skaka-dev-secret-0123456789","redirectUri":"http://localhost:5177/api/integrations/skawau/callback","name":"skaka","scopes":["read","write"]},{"id":"skereru","secret":"skereru-dev-secret-0123456789","redirectUri":"http://localhost:8095/api/integrations/skawau/callback","name":"skereru","scopes":["read","write"]}]'
