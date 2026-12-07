@@ -22,6 +22,7 @@ final class FileRoutes(files: FileService,
                        activity: ActivityStore,
                        users: UserStore,
                        notifier: Notifier,
+                       idp: IdpDirectory,
                        val sessions: SessionAuth,
                        cfg: ApiConfig) extends RouteSupport {
 
@@ -287,7 +288,12 @@ final class FileRoutes(files: FileService,
     authed(req)(s =>
       // 外部の人には社内の人・グループを見せない（共有もできないので候補は要らない）
       if s.isGuest then Ok(ShareeDto(Nil, Nil))
-      else users.sharees(param(req, "q").getOrElse(""), s.userId).flatMap(Ok(_))
+      else {
+        val q = param(req, "q").getOrElse("")
+        // IdP にいて、まだ skawau にログインしたことのない人も候補に出す（先に登録して、ほかの利用者と同じに扱う）
+        idp.search(q, 10).flatMap(_.traverse_(u => users.preRegister(u.sub, u.name, u.email))) *>
+          users.sharees(q, s.userId).flatMap(Ok(_))
+      }
     )
 
   private def getFileShares(req: Request[IO], id: UUID): IO[Response[IO]] =

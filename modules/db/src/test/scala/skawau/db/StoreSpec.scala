@@ -196,6 +196,20 @@ class StoreSpec extends CatsEffectSuite {
     } yield ()
   }
 
+  withDb("IdP の利用者を先に登録すると共有の候補に出て、ログインしたときに同じ利用者になる") { e =>
+    val sub = s"test:${UUID.randomUUID()}"
+    val name = s"先に登録${UUID.randomUUID().toString.take(8)}"
+    for {
+      me <- user(e, "共有する人")
+      _ <- e.users.preRegister(sub, name, Some("pre@example.com"))
+      _ <- e.users.preRegister(sub, "別の名前", None) // すでにあれば何もしない
+      found <- e.users.sharees(name, me.id)
+      _ = assertEquals(found.users.map(_.name), List(name))
+      u <- e.users.upsert(sub, name, Some("pre@example.com"), None)
+      _ = assertEquals(u.id, found.users.head.id)
+    } yield ()
+  }
+
   withDb("所有者の違うフォルダへの移動: ごみ箱の中身は元の所有者に残り、共有は新しい所有者のものになる") { e =>
     for {
       a <- user(e, "渡す人")

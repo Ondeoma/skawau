@@ -89,7 +89,17 @@ object Main extends IOApp.Simple {
             new AuthRoutes(oidc, users, activity, office, sess, cfg.api).routes <+>
             new UserRoutes(users, nodes, activity, files, blobs, sess).routes <+>
             new OfficeRoutes(office, files, nodes, shares, sess).routes <+>
-            new FileRoutes(files, nodes, shares, activity, users, notifier, sess, cfg.api).routes <+>
+            new FileRoutes(
+              files,
+              nodes,
+              shares,
+              activity,
+              users,
+              notifier,
+              new IdpDirectory(http, cfg.oidc),
+              sess,
+              cfg.api
+            ).routes <+>
             new PublicRoutes(files, nodes, shares, office, notifier, sess, cfg.api).routes <+>
             new StreamRoutes(feed, sess).routes <+>
             new DavRoutes(files, nodes, sess).routes <+>
