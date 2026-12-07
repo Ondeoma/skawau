@@ -7,7 +7,7 @@ import io.circe.Json
 import io.circe.syntax.*
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
-import sbirds.auth.Crypto
+import sbirds.auth.{Crypto, IdpDirectory}
 import skawau.auth.Passwords
 import skawau.core.*
 import skawau.db.*
@@ -291,7 +291,7 @@ final class FileRoutes(files: FileService,
       else {
         val q = param(req, "q").getOrElse("")
         // IdP にいて、まだ skawau にログインしたことのない人も候補に出す（先に登録して、ほかの利用者と同じに扱う）
-        idp.search(q, 10).flatMap(_.traverse_(u => users.preRegister(u.sub, u.name, u.email))) *>
+        idp.preload(q)(u => users.preRegister(u.sub, u.name, u.email)) *>
           users.sharees(q, s.userId).flatMap(Ok(_))
       }
     )
