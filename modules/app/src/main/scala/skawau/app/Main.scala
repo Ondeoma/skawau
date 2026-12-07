@@ -17,7 +17,7 @@ import sbirds.http.{Errors, Health, RateLimit, RateLimitConfig, SecurityHeaders,
 import sbirds.observe.Log
 import skawau.core.ErrorCode
 import sbirds.storage.S3Config
-import skawau.storage.S3BlobStore
+import sbirds.storage.S3BlobStore
 
 import scala.concurrent.duration.*
 
@@ -45,7 +45,7 @@ object Main extends IOApp.Simple {
       cfg <- Config.load
       // IP ごとの回数の制限（RATE_LIMIT_AUTH・RATE_LIMIT_PUBLIC・TRUSTED_PROXIES）
       rate <- IO.fromEither(RateLimitConfig.fromEnv().left.map(new IllegalArgumentException(_)))
-      n <- migrateWithRetry(cfg)
+      n <- Database.migrateWithRetry(cfg.db, notReady = ErrorCode.DatabaseNotReady)
       _ <- sbirds.observe.Log.println(s"[skawau] database migrated ($n migration(s) applied); node ${cfg.nodeId}")
       _ <- (for {
         _ <- Telemetry.resource("skawau", version, runtime)
@@ -60,6 +60,7 @@ object Main extends IOApp.Simple {
         shares = new ShareStore(xa)
         activity = new ActivityStore(xa)
         lock = new JobLock(xa, cfg.nodeId)
+        counter = new SharedCounter(xa)
         oidc <- Resource.eval(cfg.oidc.traverse(OidcClient.create(_, http)))
         blobs <- blobStore(cfg)
         sess = new SessionAuth(users, cfg.api)
@@ -75,7 +76,7 @@ object Main extends IOApp.Simple {
           feed.loop,
           blobLoop(nodes, blobs),
           trashLoop(nodes, lock, cfg),
-          purgeLoop(users, activity, lock)
+          purgeLoop(users, activity, counter, lock)
         )
         _ <- loops.traverse_(_.background)
         rest =
@@ -100,7 +101,7 @@ object Main extends IOApp.Simple {
               sess,
               cfg.api
             ).routes <+>
-            new PublicRoutes(files, nodes, shares, office, notifier, sess, cfg.api).routes <+>
+            new PublicRoutes(files, nodes, shares, office, notifier, counter, sess, cfg.api).routes <+>
             new StreamRoutes(feed, sess).routes <+>
             new DavRoutes(files, nodes, sess).routes <+>
             new OAuthRoutes(new OAuthStore(xa), nodes, activity, sess, cfg.api).routes <+>
@@ -132,16 +133,7 @@ object Main extends IOApp.Simple {
       } yield ()).useForever
     } yield ()
 
-  /** DB（Patroni のプライマリ）が使えるまで待ってからマイグレーションする。複数ノード同時起動でも Flyway のロックで1回だけ適用される。 */
-  private def migrateWithRetry(cfg: AppConfig, attempt: Int = 1): IO[Int] =
-    Database.migrate(cfg.db).handleErrorWith { e =>
-      if attempt >= 60 then IO.raiseError(e)
-      else
-        Log.report(ErrorCode.DatabaseNotReady, s"${e.getMessage.take(120)}; retry $attempt/60") *>
-          IO.sleep(2.seconds) *> migrateWithRetry(cfg, attempt + 1)
-    }
-
-  private def blobStore(cfg: AppConfig): Resource[IO, Option[skawau.storage.BlobStore]] = cfg.s3 match {
+  private def blobStore(cfg: AppConfig): Resource[IO, Option[sbirds.storage.BlobStore]] = cfg.s3 match {
     case Some(c) => S3BlobStore.resource(c).evalTap(_.ensureBucket).map(Some(_))
     case None =>
       Resource.eval(sbirds.observe.Log.println("[skawau] WARNING: S3_ENDPOINT が未設定のため、ファイルを保存できません").as(None))
@@ -181,7 +173,7 @@ object Main extends IOApp.Simple {
   }
 
   /** 完全に削除したファイル・古い版の S3 の中身を消す（全ノードで動かし、SKIP LOCKED で取り合う）。 */
-  private def blobLoop(nodes: NodeStore, blobs: Option[skawau.storage.BlobStore]): IO[Unit] =
+  private def blobLoop(nodes: NodeStore, blobs: Option[sbirds.storage.BlobStore]): IO[Unit] =
     blobs.fold(IO.unit)(b =>
       Periodic.run(30.seconds, 30.seconds, ErrorCode.BlobCleanupFailed)(nodes.drainBlobTrash(b.delete))
     )
@@ -194,9 +186,11 @@ object Main extends IOApp.Simple {
       )))
     ))
 
-  private def purgeLoop(users: UserStore, activity: ActivityStore, lock: JobLock): IO[Unit] =
+  private def purgeLoop(users: UserStore, activity: ActivityStore, counter: SharedCounter, lock: JobLock): IO[Unit] =
     Periodic.run(10.minutes, 1.hour, ErrorCode.PurgeFailed)(lock.exclusive("purge", 50.minutes)(
-      Telemetry.span("purge")(IO.realTimeInstant.flatMap(users.purgeExpired) *> activity.purgeOld(180).void)
+      Telemetry.span("purge")(
+        IO.realTimeInstant.flatMap(users.purgeExpired) *> activity.purgeOld(180).void *> counter.purge.void
+      )
     ))
 
   /**
@@ -204,7 +198,7 @@ object Main extends IOApp.Simple {
    * 画面を他のサイトの iframe に埋め込ませない（クリックジャッキング）。PDF のプレビューは同じオリジンの iframe なので SAMEORIGIN。
    */
   /**
-   * IP ごとの回数の制限（1分あたり・ノードごと。0 なら制限しない）。数え方は全サービス共通（sbirds.http.RateLimit.standard）:
+   * IP ごとの回数の制限（1分あたり。ノードのメモリで数え、RATE_LIMIT_NODES で 1 台あたりの上限を割る。0 なら制限しない）。数え方は全サービス共通（sbirds.http.RateLimit.standard）:
    * ログイン（/auth/…）と OAuth の認可の画面（/oauth/authorize）を RATE_LIMIT_AUTH（既定 20）、
    * OAuth のトークンの発行・失効（/oauth/token・/oauth/revoke）と公開の API（/api/public/…）を RATE_LIMIT_PUBLIC（既定 120）で数える。
    * 公開リンクへのアップロードは 1 ファイルにつき 1 要求（フォルダごと送ると 1 分に 120 件を超える）なので数えない。

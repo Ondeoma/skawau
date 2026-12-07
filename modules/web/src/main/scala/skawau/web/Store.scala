@@ -75,15 +75,20 @@ object Store {
     val es = new dom.EventSource("/api/stream")
     es.addEventListener("change", (_: dom.MessageEvent) => soon())
     es.addEventListener("notify", (_: dom.MessageEvent) => soon())
+    // つなぎ直したとき（ノードの切り替わりなど）は、切れていた間の変更を取り直す
+    es.addEventListener("open", (_: dom.Event) => soon())
     stream = Some(es)
   }
 
   def startSync(): Unit = {
     // SSE でつながっている間は、念のため60秒ごとにだけ確認する
     dom.window.setInterval(
-      () =>
+      () => {
+        // サーバーに断られて（503・429 など）ブラウザがつなぎ直すのをやめた SSE は、作り直す
+        if (stream.exists(_.readyState == dom.EventSource.CLOSED)) { stream = None; connect() }
         if (dom.document.visibilityState.toString == "visible" && (!live || js.Date.now() - lastSync > 60000))
-          refresh(),
+          refresh()
+      },
       15000
     )
     dom.document.addEventListener(

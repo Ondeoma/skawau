@@ -1,0 +1,49 @@
+name: skawau-ha  # 開発用の docker-compose.dev.yml（プロジェクト名 skawau）とぶつからないように
+# 複数台の構成の試験環境（1 台の Docker の上で再現する）: PostgreSQL + PGroonga（1 台）+ ScalaS3 + skawau（3 台）+ HAProxy
+# 使い方: scripts/ha-up.sh（起動）・scripts/ha-test.sh（ノードを止めながらアップロード・ダウンロード）. 入口: http://localhost:8187
+# IdP なしで試せるよう DEV_LOGIN=true にしている（本番では OIDC_* を設定し、DEV_LOGIN は付けない）.
+# ファイルの中身は S3（ScalaS3）に置くので、どのノードからでも同じ中身を読める. ONLYOFFICE は付けない（無くても起動する）.
+# DB の冗長化（Patroni）は skea・stui の docker-compose.ha.yml で試している. 本番では DB も S3 も冗長にする.
+x-app: &app
+  build: { context: ., dockerfile: deploy/docker/app.Dockerfile }
+  image: skawau-app:dev
+  environment: &appenv
+    DATABASE_URL: jdbc:postgresql://db:5432/skawau
+    DATABASE_USER: skawau
+    DATABASE_PASSWORD: skawau
+    PUBLIC_URL: http://localhost:8187
+    DEV_LOGIN: "true"
+    BIND_HOST: 0.0.0.0
+    TRUSTED_PROXIES: 172.16.0.0/12
+    APP_SECRET: ha-test-app-secret-0123456789
+    ADMIN_GROUPS: skawau-admins
+    S3_ENDPOINT: http://s3:3900
+    S3_BUCKET: skawau
+    S3_ACCESS_KEY: skawau
+    S3_SECRET_KEY: skawauskawauskawau
+  depends_on: { db: { condition: service_healthy }, s3: { condition: service_healthy } }
+  restart: unless-stopped
+services:
+  db:
+    image: groonga/pgroonga:4.1.0-alpine-17-slim
+    environment: { POSTGRES_USER: skawau, POSTGRES_PASSWORD: skawau, POSTGRES_DB: skawau }
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "skawau"], interval: 2s, retries: 30 }
+  # バケット（S3_BUCKET）は、アプリが起動するときに無ければ作る
+  s3:
+    build: { context: ./deploy/docker, dockerfile: scalas3.Dockerfile }
+    image: skawau-scalas3:dev
+    environment: { SCALAS3_ACCESS_KEY: skawau, SCALAS3_SECRET_KEY: skawauskawauskawau }
+  app1:
+    <<: *app
+    environment: { <<: *appenv, NODE_ID: app1 }
+  app2:
+    <<: *app
+    environment: { <<: *appenv, NODE_ID: app2 }
+  app3:
+    <<: *app
+    environment: { <<: *appenv, NODE_ID: app3 }
+  haproxy:
+    image: haproxy:3.0-alpine
+    volumes: ["./deploy/docker/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+    ports: ["127.0.0.1:8187:8080"]
+    depends_on: [app1, app2, app3]

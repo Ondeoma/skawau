@@ -12,6 +12,7 @@ import skawau.shared.*
 
 import java.time.Instant
 import java.util.UUID
+import scala.concurrent.duration.FiniteDuration
 
 /** 変更履歴・通知・監査ログ。 */
 final class ActivityStore(xa: Transactor[IO]) extends TxStore(xa) {
@@ -52,15 +53,20 @@ final class ActivityStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   def latestEvent: IO[Long] = tx(sql"select coalesce(max(id), 0) from file_event".query[Long].unique)
 
-  /** 新しい変更と、それを知らせる相手（所有者・共有の相手）。画面の自動更新に使う。 */
-  def audienceAfter(last: Long): IO[List[(Long, UUID)]] = tx(
-    sql"""select e.id, x.u from file_event e, lateral (
+  /**
+   * last より後の変更と、番号が gaps のもの（読み位置 GapCursor のすき間. 後からコミットされた行）を、それを知らせる相手
+   * （所有者・共有の相手）と組にして返す。画面の自動更新に使う。変更は 1000 件ずつ（相手の数で途中が切れないよう、変更の数で区切る）。
+   */
+  def audienceAfter(last: Long, gaps: List[Long] = Nil): IO[List[(Long, UUID)]] = tx(
+    sql"""select e.id, x.u from (
+            select * from file_event where id > $last or id = any(${gaps.toArray}) order by id limit 1000
+          ) e, lateral (
             select e.owner_id as u
             union select s.user_id from share s where s.node_id = any(e.lineage) and s.user_id is not null
               and (s.expires_at is null or s.expires_at >= current_date)
             union select m.user_id from share s join group_member m on m.group_id = s.group_id where s.node_id = any(e.lineage)
               and (s.expires_at is null or s.expires_at >= current_date)
-          ) x where e.id > $last order by e.id limit 1000""".query[(Long, UUID)].to[List]
+          ) x order by e.id""".query[(Long, UUID)].to[List]
   )
 
   def purgeOld(days: Int): IO[Int] = tx(
@@ -100,11 +106,14 @@ final class ActivityStore(xa: Transactor[IO]) extends TxStore(xa) {
     ).update.run.void
   )
 
-  def notifiedSince(since: Instant): IO[List[(UUID, Instant)]] =
-    tx(sql"select user_id, max(at) from notification where at > $since group by user_id".query[(
+  /** この window の間に作られた通知（通知の番号, ユーザー）。時刻は DB の時計で比べる（ノードの時計のずれに左右されない）。 */
+  def notifiedWithin(window: FiniteDuration): IO[List[(UUID, UUID)]] = {
+    val ms = window.toMillis
+    tx(sql"select id, user_id from notification where at > now() - make_interval(secs => $ms / 1000.0)".query[(
       UUID,
-      Instant
+      UUID
     )].to[List])
+  }
 
   // ---------------------------------------------------------------- 監査ログ
 

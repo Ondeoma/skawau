@@ -10,7 +10,7 @@ import skawau.core.*
 import skawau.db.*
 import sbirds.observe.{Metrics, Telemetry}
 import skawau.shared.*
-import skawau.storage.{BlobMeta, BlobStore}
+import sbirds.storage.{BlobMeta, BlobStore}
 
 import java.security.MessageDigest
 import java.util.UUID

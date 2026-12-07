@@ -9,9 +9,7 @@ val http4sV = "1.0.0-M49"
 val circeV = "0.14.16"
 val doobieV = "1.0.0-RC12"
 val ceV = "3.7.1"
-val fs2V = "3.14.0"
 val munitV = "1.3.6"
-val awsV = "2.30.38"
 val flywayV = "11.3.0"
 val otel4sV = "1.2.0"
 val otelV = "1.68.0"
@@ -21,7 +19,7 @@ val otelInstV = "2.33.1-alpha"
 lazy val sbirdsLib = sys.env
   .get("SBIRDS_LIB")
   .map(p => file(p).getCanonicalFile.toURI)
-  .getOrElse(uri("https://github.com/Ondeoma/sbirds-lib.git#v0.5.11"))
+  .getOrElse(uri("https://github.com/Ondeoma/sbirds-lib.git#v0.5.12"))
 lazy val libSharedJVM = ProjectRef(sbirdsLib, "sharedJVM")
 lazy val libSharedJS = ProjectRef(sbirdsLib, "sharedJS")
 lazy val libObserve = ProjectRef(sbirdsLib, "observe")
@@ -103,22 +101,19 @@ lazy val auth = (project in file("modules/auth"))
     )
   )
 
-// ファイルの中身の保存先. sbirds-lib の storage に無い範囲の読み出し（Range）とトレースのスパンのため、ここに持つ（設定は lib の S3Config）
-lazy val storage = (project in file("modules/storage"))
-  .dependsOn(libObserve, libStorage)
-  .settings(commonTest)
-  .settings(
-    libraryDependencies ++= Seq(
-      // netty-nio-client は依存ごとに外す（プロジェクト全体で外すと下流の解決で AWS SDK 自体が落ちることがある）
-      ("software.amazon.awssdk" % "s3" % awsV).exclude("software.amazon.awssdk", "netty-nio-client"),
-      "software.amazon.awssdk" % "apache-client" % awsV,
-      "co.fs2" %% "fs2-io" % fs2V,
-      "org.typelevel" %% "cats-effect" % ceV
-    )
-  )
-
 lazy val api = (project in file("modules/api"))
-  .dependsOn(core, db % "compile;test->test", auth, storage, shared.jvm, libObserve, libHttp, libMcp, libPush, libOauth)
+  .dependsOn(
+    core,
+    db % "compile;test->test",
+    auth,
+    libStorage,
+    shared.jvm,
+    libObserve,
+    libHttp,
+    libMcp,
+    libPush,
+    libOauth
+  )
   .settings(commonTest)
   .settings(
     libraryDependencies ++= Seq(
@@ -142,7 +137,7 @@ lazy val app = (project in file("modules/app"))
   )
 
 lazy val root = (project in file("."))
-  .aggregate(shared.jvm, shared.js, web, core, db, auth, storage, api, app)
+  .aggregate(shared.jvm, shared.js, web, core, db, auth, api, app)
   .settings(name := "skawau", publish / skip := true)
 
 // JDK 25 以上でビルドする（本番も JDK 25 で動かす）

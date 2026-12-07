@@ -5,6 +5,7 @@ import sbirds.shared.AppError
 import cats.effect.*
 import cats.syntax.all.*
 import doobie.implicits.*
+import doobie.postgres.implicits.*
 import munit.CatsEffectSuite
 import skawau.core.*
 import skawau.shared.Perm
@@ -286,6 +287,41 @@ class StoreSpec extends CatsEffectSuite {
       _ = assertEquals(hit1.map(_._1.name), List(s"${tag}a_b.txt"))
       hit2 <- e.nodes.search(Viewer(u.id, Nil), "100%", 10)
       _ = assert(hit2.exists(_._1.name == s"${tag}100%.txt") && !hit2.exists(_._1.name.contains("axb")))
+    } yield ()
+  }
+
+  withDb("変更の配信: 小さい番号の変更が後からコミットされても、すき間から読み直して知らせる相手と組で返す") { e =>
+    val activity = new ActivityStore(e.xa)
+    def insertEvent(owner: UUID) =
+      sql"""insert into file_event (node_id, owner_id, lineage, via, kind, name)
+            values (${UUID.randomUUID()}, $owner, '{}'::uuid[], 'web', 'file.created', 'x') returning id"""
+        .query[Long].unique
+    for {
+      a <- user(e, "持ち主")
+      b <- user(e, "別の人")
+      last <- activity.latestEvent
+      // 別のノードのトランザクション: 番号は先に取るが、コミットは後（コミットを待たせる）
+      gate <- Deferred[IO, Unit]
+      lateId <- Deferred[IO, Long]
+      late <- doobie.WeakAsync.liftK[IO, doobie.ConnectionIO].use(lift =>
+        insertEvent(a.id).flatMap(id => lift(lateId.complete(id) *> gate.get).as(id)).transact(e.xa)
+      ).start
+      lid <- lateId.get
+      _ <- insertEvent(b.id).transact(e.xa)
+      evs1 <- activity.audienceAfter(last)
+      (c1, fresh1) = GapCursor(last).advance(evs1.map(_._1), 0L)
+      _ = assert(!fresh1.contains(lid))
+      _ = assert(evs1.exists(_._2 == b.id))
+      _ = assert(c1.pending.contains(lid), c1.pending)
+      _ <- gate.complete(()) *> late.joinWithNever
+      evs2 <- activity.audienceAfter(c1.last, c1.pending)
+      (_, fresh2) = c1.advance(evs2.map(_._1), 1L)
+      _ = assert(fresh2.contains(lid))
+      _ = assert(evs2.contains((lid, a.id)))
+      _ <- activity.notify(List(a.id), "share", "t", "", None, None)
+      _ <- activity.notifiedWithin(scala.concurrent.duration.Duration(1, "minute")).map(ns =>
+        assert(ns.exists(_._2 == a.id))
+      )
     } yield ()
   }
 }

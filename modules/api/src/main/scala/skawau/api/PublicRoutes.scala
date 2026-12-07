@@ -7,6 +7,7 @@ import io.circe.syntax.*
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import sbirds.auth.Crypto
+import sbirds.db.SharedCounter
 import skawau.auth.{Jwt, Passwords}
 import skawau.core.*
 import skawau.db.*
@@ -14,6 +15,7 @@ import skawau.shared.*
 
 import java.time.{Instant, LocalDate}
 import java.util.UUID
+import scala.concurrent.duration.*
 
 /**
  * 公開リンク（`/s/{token}` の画面が使う API）。パスワードつきのリンクは、正しいパスワードを送ると
@@ -25,6 +27,7 @@ final class PublicRoutes(files: FileService,
                          shares: ShareStore,
                          office: OfficeService,
                          notifier: Notifier,
+                         failures: SharedCounter,
                          val sessions: SessionAuth,
                          cfg: ApiConfig) extends RouteSupport {
 
@@ -66,30 +69,32 @@ final class PublicRoutes(files: FileService,
         case None => err(ErrorCode.LinkNotFound)
         case Some((sh, _)) =>
           val now = Instant.now()
-          if lockedOut(sh.id, now) then err(ErrorCode.LinkPasswordLocked)
-          else
-            sh.passwordHash.fold(IO.pure(Option(false)))(h => verifyPassword(r.password, h)).flatMap {
-              case None => err(ErrorCode.LinkBusy)
-              case Some(true) =>
-                val claims = Json.obj(
-                  "sid" -> sh.id.asJson,
-                  "ph" -> sh.passwordHash.map(passwordMark).asJson,
-                  "exp" -> now.plusSeconds(86400).getEpochSecond.asJson
-                )
-                val c = ResponseCookie(
-                  cookieName(token),
-                  Jwt.sign(claims, cfg.appSecret),
-                  maxAge = Some(86400L),
-                  path = Some(cookiePath(token)),
-                  httpOnly = true,
-                  secure = cfg.cookieSecure,
-                  sameSite = Some(SameSite.Lax)
-                )
-                NoContent().map(_.addCookie(c))
-              case Some(false) =>
-                recordFailure(sh.id, now) *> IO.sleep(scala.concurrent.duration.DurationInt(1).second) *>
-                  err(ErrorCode.LinkPasswordWrong)
-            }
+          failures.count(failureKey(sh.id)).flatMap(n =>
+            if n >= MaxFailures then err(ErrorCode.LinkPasswordLocked)
+            else
+              sh.passwordHash.fold(IO.pure(Option(false)))(h => verifyPassword(r.password, h)).flatMap {
+                case None => err(ErrorCode.LinkBusy)
+                case Some(true) =>
+                  val claims = Json.obj(
+                    "sid" -> sh.id.asJson,
+                    "ph" -> sh.passwordHash.map(passwordMark).asJson,
+                    "exp" -> now.plusSeconds(86400).getEpochSecond.asJson
+                  )
+                  val c = ResponseCookie(
+                    cookieName(token),
+                    Jwt.sign(claims, cfg.appSecret),
+                    maxAge = Some(86400L),
+                    path = Some(cookiePath(token)),
+                    httpOnly = true,
+                    secure = cfg.cookieSecure,
+                    sameSite = Some(SameSite.Lax)
+                  )
+                  NoContent().map(_.addCookie(c))
+                case Some(false) =>
+                  failures.hit(failureKey(sh.id), FailureWindow) *> IO.sleep(1.second) *>
+                    err(ErrorCode.LinkPasswordWrong)
+              }
+          )
       }
     )
 
@@ -197,29 +202,12 @@ final class PublicRoutes(files: FileService,
       )
     )
 
-  // パスワードの総当たりを防ぐ（ノードごとのメモリで数える）。リンクごとに15分で10回まで間違えられ、
-  // ハッシュ（PBKDF2）の計算は同時に4つまで（大量に送りつけて CPU を使い切らせないように）
+  // パスワードの総当たりを防ぐ。リンクごとに15分で10回まで間違えられる（全ノードで共有して数える. ノードのメモリで数えると
+  // 複数台の構成で上限がノードの数だけ増えるため）。ハッシュ（PBKDF2）の計算はノードごとに同時に4つまで（大量に送りつけて CPU を使い切らせないように）
   private val MaxFailures = 10
-  private val FailureWindow = 15L * 60
-  private val failures = new java.util.concurrent.ConcurrentHashMap[UUID, (Int, Instant)]()
+  private val FailureWindow = 15.minutes
+  private def failureKey(id: UUID) = s"link-password:$id"
   private val hashing = new java.util.concurrent.Semaphore(4)
-
-  private def lockedOut(id: UUID, now: Instant): Boolean =
-    Option(failures.get(id)).exists((n, at) => n >= MaxFailures && at.plusSeconds(FailureWindow).isAfter(now))
-
-  private def recordFailure(id: UUID, now: Instant): IO[Unit] = IO {
-    if failures.size > 10000 then
-      failures.entrySet.removeIf(e => e.getValue._2.plusSeconds(FailureWindow).isBefore(now))
-    failures.compute(
-      id,
-      (_, old) =>
-        Option(old) match {
-          case Some((n, at)) if at.plusSeconds(FailureWindow).isAfter(now) => (n + 1, at)
-          case _ => (1, now)
-        }
-    )
-    ()
-  }
 
   /** パスワードを確かめる（混み合っていて計算できなければ None）。 */
   private def verifyPassword(password: String, hash: String): IO[Option[Boolean]] = IO.blocking {

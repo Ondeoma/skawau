@@ -32,7 +32,7 @@ services:
       ONLYOFFICE_APP_URL: http://app:8080             # Document Server から
       ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET}
       DEFAULT_QUOTA_MB: "51200"
-      NODE_ID: app1
+      NODE_ID: app1                                # 台ごとに変える（同じ値だと、1 台だけで動かす定期の処理が全台で動く）
     ports: ["127.0.0.1:8080:8080"]
   db:
     image: groonga/pgroonga:4.1.0-alpine-17-slim
