@@ -125,6 +125,7 @@ lazy val api = (project in file("modules/api"))
 
 lazy val app = (project in file("modules/app"))
   .dependsOn(api)
+  .settings(commonTest)
   .settings(
     libraryDependencies ++= Seq(
       "org.http4s" %% "http4s-ember-server" % http4sV,

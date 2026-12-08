@@ -34,6 +34,8 @@
 
   <!-- 出力の前に、トレースの ID と baggage（操作したユーザー）を MDC に入れる -->
   <appender name="MAIN" class="io.opentelemetry.instrumentation.logback.mdc.v1_0.OpenTelemetryAppender">
+    <!-- 同期ソフトが繰り返す、成功した WebDAV の PROPFIND はアクセスログに残さない（標準出力にも OTLP にも出さない） -->
+    <filter class="skawau.app.QuietDavFilter"/>
     <addBaggage>true</addBaggage>
     <appender-ref ref="STDOUT_${LOG_FORMAT:-text}"/>
     <appender-ref ref="OTEL"/>
