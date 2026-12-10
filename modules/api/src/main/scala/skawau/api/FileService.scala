@@ -6,6 +6,7 @@ import cats.effect.*
 import cats.syntax.all.*
 import fs2.Stream
 import fs2.io.file.{Files, Path}
+import org.http4s.Request
 import skawau.core.*
 import skawau.db.*
 import sbirds.observe.{Metrics, Telemetry}
@@ -113,16 +114,48 @@ final class FileService(nodes: NodeStore, users: UserStore, blobs: Option[BlobSt
       } yield BlobInfo(key, size, ct, sum)
     })
 
-  /** 本文を一時ファイルに受け取る（上限を超えたら 413）。 */
-  def receive[A](body: Stream[IO, Byte])(f: Path => Res[A]): Res[A] =
-    Files[IO].tempFile.use { tmp =>
-      body.take(cfg.maxUploadBytes + 1).through(Files[IO].writeAll(tmp)).compile.drain *>
-        Files[IO].size(tmp).flatMap { size =>
-          if size > cfg.maxUploadBytes then
-            IO.pure(Left(AppError(ErrorCode.FileTooLarge, s"ファイルが大きすぎます（上限 ${Bytes.format(cfg.maxUploadBytes)}）")))
-          else f(tmp)
-        }
-    }
+  /** 置ける残りのバイト数（所有者の上限 − 使用量 + credit. credit は置き換えて減る分）。上限がなければ None。 */
+  def room(ownerId: UUID, credit: Long = 0L): IO[Option[Long]] =
+    users.find(ownerId).flatMap(_.flatMap(quotaOf).traverse(limit =>
+      nodes.usage(ownerId).map(used => math.max(0L, limit - used + credit))
+    ))
+
+  // 同時に受け取る本文の数（ノードごと）。大きな本文を並べて送りつけて、一時ディスクを使い切らせないように
+  private val receiving = new InFlight[Unit](cfg.maxConcurrentUploads)
+
+  /**
+   * 本文を一時ファイルに受け取る。declared（Content-Length）が上限（max）か残りの容量（room）を超えていれば読まずに断り、
+   * 読む量もそこまでにする（容量の最終的な確認は保存のとき）。
+   */
+  def receive[A](body: Stream[IO, Byte],
+                 declared: Option[Long] = None,
+                 room: Option[Long] = None,
+                 max: Long = cfg.maxUploadBytes)(f: Path => Res[A]): Res[A] = {
+    val tooLarge = AppError(ErrorCode.FileTooLarge, s"ファイルが大きすぎます（上限 ${Bytes.format(max)}）")
+    def noRoom(r: Long) = AppError(ErrorCode.QuotaExceeded, s"容量が足りません（残り ${Bytes.format(r)}）")
+    val limit = room.fold(max)(math.min(max, _))
+    if declared.exists(_ > max) then IO.pure(Left(tooLarge))
+    else
+      room.filter(r => declared.exists(_ > r)) match {
+        case Some(r) => IO.pure(Left(noRoom(r)))
+        case None =>
+          receiving.guard(())(IO.pure(Left(AppError(ErrorCode.UploadBusy))))(
+            TempBody.receive(body, limit)(if limit < max then noRoom(limit) else tooLarge)(f)
+          )
+      }
+  }
+
+  /** 要求の本文を、所有者 ownerId のところへ置くために受け取る（Content-Length と残りの容量を先に確かめる）。 */
+  def receiveFor[A](req: Request[IO], ownerId: UUID, credit: Long = 0L, max: Long = cfg.maxUploadBytes)(
+    f: Path => Res[A]): Res[A] =
+    room(ownerId, credit).flatMap(r => receive(req.body, req.contentLength, r, max)(f))
+
+  /** フォルダ dir へのアップロードの本文を受け取る（上書きなら、置き換える中身の分を残りの容量に足す）。 */
+  def receiveUpload[A](req: Request[IO], dir: Node, relPath: List[String], name: String, conflict: OnConflict)(
+    f: Path => Res[A]): Res[A] =
+    (if conflict == OnConflict.Overwrite && relPath.isEmpty then
+       nodes.childNamed(dir.id, Names.normalize(name)).map(_.filterNot(_.isDir).fold(0L)(_.size))
+     else IO.pure(0L)).flatMap(credit => receiveFor(req, dir.ownerId, credit)(f))
 
   def receiveBytes[A](bytes: Array[Byte])(f: Path => Res[A]): Res[A] = receive(Stream.emits(bytes.toSeq))(f)
 
@@ -320,13 +353,13 @@ final class FileService(nodes: NodeStore, users: UserStore, blobs: Option[BlobSt
 
   /** ZIP の中身（選んだノードと、フォルダならその中身）。同じ名前は「名前 (2)」にする。 */
   private def zipEntries(items: List[Node]): IO[List[(String, Node)]] =
-    items.foldLeftM((Set.empty[String], List.empty[(String, Node)])) {
+    items.foldLeftM((Set.empty[String], Vector.empty[(String, Node)])) {
       case ((taken, acc), n) => {
         val top = Names.unique(n.name, taken)
         (if n.isDir then
            nodes.subtree(n).map(_.map((c, p) => s"$top/$p" -> c))
          else IO.pure(Nil))
-          .map(sub => (taken + top, acc ++ ((top -> n) :: sub)))
+          .map(sub => (taken + top, (acc :+ (top -> n)) ++ sub))
       }
-    }.map(_._2)
+    }.map(_._2.toList)
 }

@@ -34,7 +34,7 @@ final class DavRoutes(files: FileService, nodes: NodeStore, val sessions: Sessio
         sessions.fromDav(req).flatMap {
           case None => unauthorized
           case Some(s) if !s.canWrite && !Set("GET", "HEAD", "PROPFIND").contains(req.method.name) =>
-            IO.pure(Response[IO](Status.Forbidden).withEntity("このアプリパスワードは参照専用です"))
+            coded(Status.Forbidden, ErrorCode.DavReadOnly)
           // 操作したユーザーを、トレース（スパンの属性）とこの中のログに載せる
           case Some(s) => Telemetry.withUser(s.user.id.toString, s.user.name)(nodes.root(s.userId).flatMap(root =>
               handle(req, s, root, segs)
@@ -109,6 +109,10 @@ final class DavRoutes(files: FileService, nodes: NodeStore, val sessions: Sessio
 
   private def status(st: Status, msg: String = ""): IO[Response[IO]] = IO.pure(Response[IO](st).withEntity(msg))
 
+  /** WebDAV の決まった状態（st）で返すエラー（コード付きでログに出す。本文はコードの文言）。 */
+  private def coded(st: Status, code: ErrorCode): IO[Response[IO]] =
+    Errors.log(AppError(code)) *> status(st, code.message)
+
   // WebDAV では同じ名前の衝突は 412（Precondition Failed）で返す
   private def failed(f: AppError): IO[Response[IO]] =
     Errors.log(f) *>
@@ -155,7 +159,7 @@ final class DavRoutes(files: FileService, nodes: NodeStore, val sessions: Sessio
     target.flatMap {
       case Some(n) if !n.isDir =>
         Serve.node(req, files, n, download = true, "dav", head = req.method == Method.HEAD)
-      case Some(_) => status(Status.MethodNotAllowed, "フォルダは PROPFIND で一覧してください")
+      case Some(_) => coded(Status.MethodNotAllowed, ErrorCode.FolderNotReadable)
       case None => status(Status.NotFound)
     }
   }
@@ -165,10 +169,10 @@ final class DavRoutes(files: FileService, nodes: NodeStore, val sessions: Sessio
     if segs.isEmpty then status(Status.MethodNotAllowed)
     else
       parent.flatMap {
-        case None => status(Status.Conflict, "親のフォルダがありません")
+        case None => coded(Status.Conflict, ErrorCode.ParentFolderMissing)
         case Some(dir) =>
           target.flatMap { existing =>
-            files.receive(req.body)(tmp =>
+            files.receiveFor(req, dir.ownerId, existing.filterNot(_.isDir).fold(0L)(_.size))(tmp =>
               files.upload(actor, v, dir.id, Nil, segs.last, tmp, OnConflict.Overwrite)
             ).flatMap {
               case Right(n) => IO.pure(Response[IO](if existing.isDefined then Status.NoContent
@@ -182,9 +186,9 @@ final class DavRoutes(files: FileService, nodes: NodeStore, val sessions: Sessio
   private def mkcol(d: DavReq): IO[Response[IO]] = {
     import d.*
     target.flatMap {
-      case Some(_) => status(Status.MethodNotAllowed, "すでにあります")
+      case Some(_) => coded(Status.MethodNotAllowed, ErrorCode.NodeExists)
       case None => parent.flatMap {
-          case None => status(Status.Conflict, "親のフォルダがありません")
+          case None => coded(Status.Conflict, ErrorCode.ParentFolderMissing)
           case Some(dir) =>
             files.createFolder(actor, v, dir.id, segs.last).flatMap(_.fold(failed, _ => status(Status.Created)))
         }
@@ -204,18 +208,19 @@ final class DavRoutes(files: FileService, nodes: NodeStore, val sessions: Sessio
     val overwrite = !req.headers.get(CIString("Overwrite")).exists(_.head.value.trim.equalsIgnoreCase("F"))
     (target, IO.pure(destination(req).filter(_.nonEmpty))).tupled.flatMap {
       case (None, _) => status(Status.NotFound)
-      case (_, None) => status(Status.BadRequest, "Destination が正しくありません")
+      case (_, None) => coded(Status.BadRequest, ErrorCode.DestinationInvalid)
       case (Some(n), Some(dest)) =>
         (nodes.resolve(root.id, dest.dropRight(1)), nodes.resolve(root.id, dest)).tupled.flatMap {
           case (Some(dir), existing) if dir.isDir =>
-            if existing.exists(_.id != n.id) && !overwrite then status(Status.PreconditionFailed, "移動先にすでにあります")
+            if existing.exists(_.id != n.id) && !overwrite then
+              coded(Status.PreconditionFailed, ErrorCode.MoveTargetExists)
             else
               files.transfer(actor, v, n.id, dir.id, asCopy, OnConflict.Overwrite, Some(dest.last))
                 .flatMap(_.fold(
                   failed,
                   _ => status(if existing.isDefined then Status.NoContent else Status.Created)
                 ))
-          case _ => status(Status.Conflict, "移動先のフォルダがありません")
+          case _ => coded(Status.Conflict, ErrorCode.MoveTargetNotFound)
         }
     }
   }

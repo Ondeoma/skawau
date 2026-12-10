@@ -95,29 +95,37 @@ skea・skiwi・skaka（Web 会議）とは OAuth で連携します（8章）。
   - 所有者の違うフォルダへの移動は所有者ごと移るので、自分のものだけ（ほかの人のものはコピーする）。中のごみ箱にあるものは元の所有者のルートの下へ外して残し、
     共有・リンクは新しい所有者のものにする。容量には以前の版も数える。
 - **公開リンク**: トークン（推測できない 18 バイトの乱数）で起点と、その子孫だけを扱える。パスワードつきのリンクは PBKDF2 で照合し、
-  そのリンクのパスだけに効く署名つき Cookie（24時間。パスワードを変えると無効）を渡す。間違いはリンクごとに15分で10回まで、
-  PBKDF2 の計算は同時に4つまで（ノードごと）。`upload` のリンクは中身の一覧・ダウンロードを返さない。
-  リンクからの操作は変更履歴に `via = link` として残し、アップロードは所有者に通知する。
+  そのリンクのパスだけに効く署名つき Cookie（24時間。パスワードを変えると無効）を渡す。間違いは15分で、リンクと IP の組ごとに10回・リンクごとに100回まで
+  （確かめる前に数える）、PBKDF2 の計算は同時に4つまで（ノードごと）。パスワードの前後の空白は、作成・変更・確認で除く。
+  パスワードを確かめるまでは、パスワードが要ることと種類（ファイルかフォルダか）・権限だけを返す（名前・所有者・メモは返さない）。
+  `upload` のリンクは中身の一覧・ダウンロードを返さない。リンクへのアップロードは、1 ファイル `PUBLIC_UPLOAD_MAX_MB` まで、同時にリンクごと 4 本まで、
+  IP ごとに `RATE_LIMIT_PUBLIC_UPLOAD` 回/分まで（容量は所有者のもの）。
+  リンクからの操作は変更履歴に `via = link` として残し、アップロードは所有者に通知する。期限は DB の日付で判定する。
 
 ## 5. ファイルの取り出し（REST・公開リンク・WebDAV で共通）
 
 - Range（1つの範囲）に対応（動画のシーク）。`ETag`（中身の etag と版）で条件付き GET（304）。
 - 表示（inline）は画像・動画・音声・PDF・テキストだけ。HTML・SVG などスクリプトを含み得る形式は、表示の指定でも保存させる（attachment）。
   `Content-Type` はいまの名前から決める（HTML を上げてから名前を .pdf に変えても、HTML として表示されない）。
-  PDF 以外には `Content-Security-Policy: sandbox` を付け、万一表示されてもスクリプトを動かさない。`X-Content-Type-Options: nosniff`。
+  PDF 以外には `Content-Security-Policy: sandbox` を付け、万一表示されてもスクリプトを動かさない。`X-Content-Type-Options: nosniff`、
+  `Cross-Origin-Resource-Policy: same-origin`。テキストの種類（.js・.css・.json など）は `text/plain` で返す（同じオリジンの `<script src>` などから読ませない）。
+  画面（index.html）の CSP は、スクリプトを同じオリジン・Document Server・RUM に限る。
 - フォルダ・複数選択は ZIP にまとめてストリームで返す（S3 から順に読みながら書き出す。ファイル名は UTF-8）。
 
 ## 6. ONLYOFFICE（Document Server）との連携
 
 1. 画面が `GET /api/files/{id}/office`（公開リンクは `/api/public/{token}/office?id=`）でエディタの設定を受け取り、
    Document Server の `api.js` の `DocsAPI.DocEditor` に渡す。設定全体を `ONLYOFFICE_JWT_SECRET` で署名して `token` に入れる。
-2. 設定の `document.url` は `${ONLYOFFICE_APP_URL}/onlyoffice/download/{id}?t=…`。`t` は `APP_SECRET` で署名した期限付き（6時間）の値で、
-   Document Server はログインなしで文書を取れる。
+2. 設定の `document.url` は `${ONLYOFFICE_APP_URL}/onlyoffice/download/{id}?t=…`。`t` は `APP_SECRET` で署名した期限付き（15分）の値で、
+   Document Server はログインなしで文書を取れる。`t` には開いた人（公開リンクはリンクの ID）を入れ、取るときにいまも閲覧の権限があるかを確かめ直す。
+   `APP_SECRET` で署名する値（この URL・保存の知らせの URL・公開リンクの Cookie）には用途（`use`）を入れ、取り違えて受け付けない。
 3. 編集が終わる（全員が閉じる）か保存ボタン（強制保存）で、Document Server が `editorConfig.callbackUrl`
    （`/onlyoffice/callback/{id}?t=…`）に知らせる。本文の `token`（または Authorization ヘッダー）の JWT を検証し、
    status 2・6 のときは `url` から文書を取って新しい版として保存する。`url` の Document Server の公開 URL は `ONLYOFFICE_INTERNAL_URL` に置き換えて取りに行き、
-   それ以外のホストへは取りに行かない。`t` には編集を許したか・誰の権限か（公開リンクはリンクの ID）・期限（7日）を入れ、
-   保存のときにその人・そのリンクにいまも編集の権限があるかを確かめ直す。`ONLYOFFICE_JWT_SECRET` は32文字以上。
+   それ以外のホストへは取りに行かない。`t` には編集を許したか・誰の権限か（公開リンクはリンクの ID）・期限（7日）を入れる。
+   本文の `key` が URL のノードのもの（`ノードID_`）かを確かめる。保存してよいのは、本文の `users`（実際に編集した人。公開リンクのゲストの ID にはリンクの ID が入る）か、
+   `t` の人・リンクのうち、いまも編集の権限がある人がいるときで、その人を変更履歴に残す（Document Server は最初に開いた人の知らせの URL を使い続けるため、
+   その人の権限だけで決めない）。`ONLYOFFICE_JWT_SECRET` は32文字以上。
 4. 文書キー（`document.key`）は「ノードID_版」。保存のたびに版が進むので、次に開くと新しい文書として扱われる。
    同時に開いている人は同じキーなので、Document Server の中で同時編集になる。
 - 編集できるのは、編集の権限があり、編集できる形式（docx・xlsx・pptx・odt・ods・odp・rtf など）のとき。古い形式（doc・xls・ppt）は閲覧のみ。
@@ -150,6 +158,7 @@ skea・skiwi・skaka（Web 会議）とは OAuth で連携します（8章）。
 - `/healthz` は DB のプライマリに書けるときだけ 200。起動時のマイグレーションは Flyway のロックで1回だけ適用される。
 - Document Server は別に用意する（1台、または ONLYOFFICE Docs の冗長構成）。アプリのどのノードに保存の知らせが届いてもよい（DB と S3 に書くだけのため）。
 - 大きなファイルのアップロード・ダウンロードはストリームで扱う（アップロードは一時ファイルに受けてから S3 へ）。プロキシの本文の上限・タイムアウトに注意する。
+  `Content-Length` が上限か所有者の残りの容量を超えていれば読まずに断り、読む量もそこまでにする。同時に受け取る数はノードごとに `MAX_CONCURRENT_UPLOADS` まで。
 
 ## 11. sbt モジュール構成
 
@@ -158,8 +167,7 @@ skawau
 ├─ shared   バックエンドと画面(Scala.js)で共有する API の型、ファイルの種類の判定
 ├─ core     ドメイン（モデル、名前の規則、Office のひな形・文字の取り出し）
 ├─ db       doobie のストアと Flyway マイグレーション、ジョブのリース
-├─ auth     OIDC クライアント、APIキー、JWT、パスワードのハッシュ
-├─ storage  S3 互換ストレージ
+├─ auth     APIキー、JWT と署名の用途、パスワードのハッシュ（OIDC・S3 は sbirds-lib）
 ├─ api      http4s のルート（REST・公開リンク・ONLYOFFICE・WebDAV・SSE・MCP・OAuth）とファイル操作のサービス
 ├─ app      起動・設定（環境変数）・画面の配信・定期処理
 └─ web      Scalactive(Scala.js)で書いた画面

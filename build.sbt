@@ -65,7 +65,7 @@ lazy val web = (project in file("modules/web"))
     )
   )
 
-// ドメイン（純粋なロジック: 名前の規則・ファイルの種類・Office のひな形・WebDAV の XML）
+// ドメイン（純粋なロジック: 名前の規則・Office のひな形・Office 文書の文字の取り出し）
 lazy val core = (project in file("modules/core"))
   .dependsOn(shared.jvm)
   .settings(commonTest)

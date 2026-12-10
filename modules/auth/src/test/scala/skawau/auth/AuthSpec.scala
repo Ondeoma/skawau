@@ -41,4 +41,13 @@ class AuthSpec extends munit.FunSuite {
     assert(ApiKeys.looksLike(key))
     assert(key.startsWith(prefix))
   }
+
+  test("APP_SECRET の署名は用途（use）が合うものだけ受け付ける") {
+    val link = Signed.sign(Signed.Link, "k")("sid" -> "x".asJson)
+    assert(Signed.verify(link, "k", Signed.Link).isRight)
+    assert(Signed.verify(link, "k", Signed.Download).isLeft)
+    assert(Signed.verify(link, "k", Signed.Callback).isLeft)
+    // 用途のない署名も受け付けない
+    assert(Signed.verify(Jwt.sign(Json.obj("sid" -> "x".asJson), "k"), "k", Signed.Link).isLeft)
+  }
 }

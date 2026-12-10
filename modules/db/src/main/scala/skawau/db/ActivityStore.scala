@@ -45,7 +45,7 @@ final class ActivityStore(xa: Transactor[IO]) extends TxStore(xa) {
   /** ノード（フォルダなら中身も）の変更。 */
   def forNode(viewer: UUID, node: Node, limit: Int): IO[List[EventDto]] = tx(
     (eventSelect ++
-      fr"where e.node_id = ${node.id} or ${node.id} = any(e.lineage) order by e.id desc limit $limit").query[(
+      fr"where e.node_id = ${node.id} or e.lineage @> array[${node.id}]::uuid[] order by e.id desc limit $limit").query[(
       UUID,
       EventRow
     )].to[List]

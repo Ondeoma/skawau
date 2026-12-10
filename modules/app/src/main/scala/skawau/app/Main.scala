@@ -28,7 +28,8 @@ final case class AppConfig(port: Int,
                            api: ApiConfig,
                            staticDir: Option[String],
                            s3: Option[S3Config],
-                           nodeId: String)
+                           nodeId: String,
+                           publicUploadsPerMinute: Int)
 
 object Main extends IOApp.Simple {
 
@@ -43,7 +44,7 @@ object Main extends IOApp.Simple {
 
   def run: IO[Unit] =
     for {
-      cfg <- Config.load
+      cfg <- Config.load(version)
       // IP ごとの回数の制限（RATE_LIMIT_AUTH・RATE_LIMIT_PUBLIC・TRUSTED_PROXIES）
       rate <- IO.fromEither(RateLimitConfig.fromEnv().left.map(new IllegalArgumentException(_)))
       n <- Database.migrateWithRetry(cfg.db, notReady = ErrorCode.DatabaseNotReady)
@@ -91,7 +92,9 @@ object Main extends IOApp.Simple {
             new AuthRoutes(oidc, users, activity, office, sess, cfg.api).routes <+>
             new UserRoutes(users, nodes, activity, files, blobs, sess).routes <+>
             new OfficeRoutes(office, files, nodes, shares, sess).routes <+>
-            new FileRoutes(
+            new FileRoutes(files, nodes, shares, activity, users, sess, cfg.api).routes <+>
+            new TrashRoutes(nodes, sess).routes <+>
+            new ShareRoutes(
               files,
               nodes,
               shares,
@@ -102,26 +105,47 @@ object Main extends IOApp.Simple {
               sess,
               cfg.api
             ).routes <+>
-            new PublicRoutes(files, nodes, shares, office, notifier, counter, sess, cfg.api).routes <+>
+            new PublicRoutes(
+              files,
+              nodes,
+              shares,
+              office,
+              notifier,
+              counter,
+              sess,
+              cfg.api,
+              RateLimit.clientKey(_, rate.trustedProxies)
+            ).routes <+>
             new StreamRoutes(feed, sess).routes <+>
             new DavRoutes(files, nodes, sess).routes <+>
             new OAuthRoutes(new OAuthStore(xa), nodes, activity, sess, cfg.api).routes <+>
             RumRoutes.routes <+>
             new PushRoutes(pushStore, push, sess).routes
         // MCP のツールは REST API を内部で呼ぶ
-        all = rateLimited(rest <+> new McpRoutes(rest, sess, cfg.api.publicUrl).routes, rate)
+        all =
+          rateLimited(rest <+> new McpRoutes(rest, sess, cfg.api.publicUrl).routes, rate, cfg.publicUploadsPerMinute)
+        // 画面（index.html）の CSP。スクリプトは同じオリジン・index.html に直接書いたもの・Document Server（api.js）・RUM だけ
+        pageCsp <- Resource.eval(cfg.staticDir.flatTraverse(d =>
+          Spa.indexHtml(d).attempt.map(_.toOption.map(spaCsp(_, cfg.api.office)))
+        ))
         // ビルド済みの画面の配信。存在しないパスは index.html（SPA）
         app = SecurityHeaders(headerPolicy)(cfg.staticDir.fold(all)(d =>
           all <+> Spa.routes(
             d,
             Spa.startsWith("api", "auth", "dav", "onlyoffice", "oauth", "mcp", "healthz"),
+            finish = (_, r) =>
+              pageCsp.filter(_ => r.contentType.exists(_.mediaType == MediaType.text.html)).fold(r)(c =>
+                r.putHeaders("Content-Security-Policy" -> c)
+              ),
             appNames = sess.appNames
           )
         ))
-        // バックエンドの要求をトレース・メトリクス・アクセスログにする（画面のファイル・/healthz は除く）
+        // バックエンドの要求をトレース・メトリクス・アクセスログにする（画面のファイル・/healthz は除く）。
+        // ログの IP は回数の制限と同じ決め方（TRUSTED_PROXIES から来た要求だけ X-Forwarded-For を信じる）
         httpApp <- HttpTelemetry(
           Errors.handle(app.orNotFound, ErrorCode.Unexpected),
-          List("/api", "/auth", "/mcp", "/oauth", "/dav", "/onlyoffice")
+          List("/api", "/auth", "/mcp", "/oauth", "/dav", "/onlyoffice"),
+          RateLimit.clientIp(_, rate.trustedProxies)
         )
         _ <- EmberServerBuilder.default[IO]
           .withHost(cfg.bindHost)
@@ -141,9 +165,12 @@ object Main extends IOApp.Simple {
   }
 
   private def startupNotes(cfg: AppConfig): IO[Unit] =
-    IO.whenA(
-      cfg.oidc.isEmpty
-    )(sbirds.observe.Log.println("[skawau] WARNING: OIDC が未設定です。開発用のログイン（DEV_LOGIN）を使います。本番では使わないでください")) *>
+    IO.whenA(cfg.api.defaultQuota.isEmpty)(sbirds.observe.Log.println(
+      "[skawau] WARNING: DEFAULT_QUOTA_MB=0 のため、ユーザーの容量は無制限です（管理画面でユーザーごとに上限を付けられます）"
+    )) *>
+      IO.whenA(
+        cfg.oidc.isEmpty
+      )(sbirds.observe.Log.println("[skawau] WARNING: OIDC が未設定です。開発用のログイン（DEV_LOGIN）を使います。本番では使わないでください")) *>
       IO.whenA(
         cfg.api.office.isEmpty
       )(sbirds.observe.Log.println("[skawau] ONLYOFFICE は未設定です（ONLYOFFICE_URL）。Office 文書はダウンロードだけできます"))
@@ -195,24 +222,44 @@ object Main extends IOApp.Simple {
     ))
 
   /**
-   * すべての応答に付けるセキュリティのヘッダー（個別に付けたものはそのまま）。
-   * 画面を他のサイトの iframe に埋め込ませない（クリックジャッキング）。PDF のプレビューは同じオリジンの iframe なので SAMEORIGIN。
-   */
-  /**
    * IP ごとの回数の制限（1分あたり。ノードのメモリで数え、RATE_LIMIT_NODES で 1 台あたりの上限を割る。0 なら制限しない）。数え方は全サービス共通（sbirds.http.RateLimit.standard）:
    * ログイン（/auth/…）と OAuth の認可の画面（/oauth/authorize）を RATE_LIMIT_AUTH（既定 20）、
    * OAuth のトークンの発行・失効（/oauth/token・/oauth/revoke）と公開の API（/api/public/…）を RATE_LIMIT_PUBLIC（既定 120）で数える。
-   * 公開リンクへのアップロードは 1 ファイルにつき 1 要求（フォルダごと送ると 1 分に 120 件を超える）なので数えない。
+   * 公開リンクへのアップロードは 1 ファイルにつき 1 要求（フォルダごと送ると 1 分に 120 件を超える）なので、別の枠
+   * （RATE_LIMIT_PUBLIC_UPLOAD. 既定 600）で数える。
    */
-  private def rateLimited(routes: HttpRoutes[IO], cfg: RateLimitConfig): HttpRoutes[IO] =
+  private def rateLimited(routes: HttpRoutes[IO], cfg: RateLimitConfig, uploadsPerMinute: Int): HttpRoutes[IO] =
     RateLimit.standard(routes, cfg, ErrorCode.TooManyRequests)(b => {
-      case RateLimit.Path("api" :: "public" :: _ :: "upload" :: Nil) => b.skip
+      val uploads = b.counter(uploadsPerMinute)
+      { case RateLimit.Path("api" :: "public" :: _ :: "upload" :: Nil) => uploads }
     })
 
+  private val BaseCsp = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'"
+
+  /**
+   * すべての応答に付けるセキュリティのヘッダー（個別に付けたものはそのまま）。
+   * 画面を他のサイトの iframe に埋め込ませない（クリックジャッキング）。PDF のプレビューは同じオリジンの iframe なので SAMEORIGIN。
+   */
   private val headerPolicy = SecurityHeaders.Policy(
     frameOptions = Some("SAMEORIGIN"),
     referrer = Some("same-origin"),
-    csp = Some("frame-ancestors 'self'; base-uri 'self'; object-src 'none'"),
+    csp = Some(BaseCsp),
     keepExisting = true
   )
+
+  /**
+   * 画面（index.html）の CSP。スクリプトは同じオリジン・index.html に直接書いたもの（ハッシュ）・Document Server（api.js）・RUM だけ
+   * （利用者が上げたファイルは text/plain で返すが、画面に差し込みが見つかったときに、上げたファイルを部品にさせないため）。
+   */
+  private def spaCsp(indexHtml: String, office: Option[OfficeConfig]): String = {
+    val scripts =
+      ("'self'" :: Spa.inlineScriptHashes(indexHtml)) ++ office.flatMap(o => origin(o.url)) ++ RumRoutes.origin
+    s"$BaseCsp; script-src ${scripts.mkString(" ")}"
+  }
+
+  /** URL のオリジン（https://office.example.com）。 */
+  private def origin(url: String): Option[String] =
+    Uri.fromString(url).toOption.flatMap(u =>
+      (u.scheme, u.authority).mapN((sc, a) => s"${sc.value}://${a.renderString}")
+    )
 }

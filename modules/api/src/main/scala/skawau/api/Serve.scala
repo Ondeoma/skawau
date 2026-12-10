@@ -44,6 +44,13 @@ object Serve {
   }
 
   /**
+   * 返すときの Content-Type。テキストの種類（.js・.css・.json・.md など）は text/plain にする
+   * （利用者が上げた JS・CSS を、同じオリジンの <script src>・<link> から読み込ませないように。attachment でも読み込めるため）。
+   */
+  def contentType(name: String): String =
+    if FileKind.kind(name) == FileKind.Text then "text/plain" else FileKind.contentType(name)
+
+  /**
    * 中身を返す。download なら保存させる（attachment）。HTML・SVG などスクリプトを含み得る形式は、表示の指定でも保存させる。
    * PDF 以外は CSP の sandbox を付け、万一表示されてもスクリプトを動かさない。
    * Content-Type は保存した値（アップロードしたときの名前から決めたもの）を信用せず、いまの名前から決める
@@ -64,9 +71,11 @@ object Serve {
         case Some(key) =>
           val range = parseRange(req.headers.get(CIString("Range")).map(_.head.value), n.size).filter(_ => n.size > 0)
           val inline = !download && FileKind.inlineSafe(n.name)
-          val ct = FileKind.contentType(n.name)
+          val ct = contentType(n.name)
           val common = List[Header.ToRaw](
             "ETag" -> tag,
+            // ほかのサイトのページから読み込ませない（<script src>・<img> など）
+            "Cross-Origin-Resource-Policy" -> "same-origin",
             "Last-Modified" -> httpDate.format(n.updatedAt),
             "Accept-Ranges" -> "bytes",
             "Content-Disposition" -> Names.contentDisposition(n.name, inline),

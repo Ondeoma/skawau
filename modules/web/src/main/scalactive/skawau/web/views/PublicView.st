@@ -26,7 +26,7 @@ def initState() = State()
 def loadInfo(s: State, props: Props): Unit = Api.publicInfo(props.token).onComplete {
   case Success(i) =>
     s.info := Some(i)
-    pageTitle(i.name)
+    if (i.name.nonEmpty) pageTitle(i.name)
     if (!i.needsPassword && i.isDir) open(s, props, None)
   case Failure(e) => s.error := e.getMessage
 }
@@ -55,7 +55,8 @@ def isFolder(s: State) = s.info.mapC(_.exists(i => !i.needsPassword && i.isDir))
 def canUpload(s: State) = s.info.mapC(_.exists(i => i.permission == Perm.Edit || i.permission == Perm.Upload))
 def canRead(s: State) = s.info.mapC(_.exists(_.permission != Perm.Upload))
 def canEdit(s: State) = s.info.mapC(_.exists(_.permission == Perm.Edit))
-def title(s: State) = s.info.mapC(_.map(_.name).getOrElse(""))
+// パスワードを確かめるまでは名前が返らない
+def title(s: State) = s.info.mapC(_.map(i => if (i.name.isEmpty) "保護されたリンク" else i.name).getOrElse(""))
 def sub(s: State) = s.info.mapC(_.map(i => s"${i.ownerName} さんが共有${i.expiresAt.fold("")(d => s"・$d まで")}${i.label.fold("")(l => s"・$l")}").getOrElse(""))
 
 /** 1つのファイルのリンクのとき、その中身（FileContent に渡す形）. */

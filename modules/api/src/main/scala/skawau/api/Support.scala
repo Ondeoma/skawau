@@ -1,6 +1,9 @@
 package skawau.api
 
 import cats.effect.*
+import cats.syntax.all.*
+import fs2.Stream
+import fs2.io.file.{Files, Path}
 import org.http4s.Request
 import skawau.shared.Bytes
 import skawau.core.*
@@ -25,10 +28,12 @@ final case class ApiConfig(adminGroups: Set[String],
                            cookieName: String = "skawau_session",
                            devLogin: Boolean = false,
                            maxUploadBytes: Long = 10L * 1024 * 1024 * 1024,
+                           publicUploadMaxBytes: Long = 1024L * 1024 * 1024,
+                           maxConcurrentUploads: Int = 64,
                            defaultQuota: Option[Long] = None,
                            versionsKept: Int = 30,
                            trashDays: Int = 30,
-                           version: String = "0.1.0",
+                           version: String = "dev",
                            office: Option[OfficeConfig] = None,
                            oauthClients: List[OAuthClient] = Nil)
 
@@ -76,4 +81,41 @@ object Dates {
 object UrlPath {
   def decode(s: String): String = java.net.URLDecoder.decode(s.replace("+", "%2B"), StandardCharsets.UTF_8)
   def encodeSegment(s: String): String = java.net.URLEncoder.encode(s, StandardCharsets.UTF_8).replace("+", "%20")
+}
+
+/** 本文を一時ファイルに受け取る（ファイルのアップロード・アイコンで共通）。 */
+object TempBody {
+
+  /** limit を超えたら tooLarge（limit + 1 バイトまでしか読まない）。一時ファイルは f のあとで消す。 */
+  def receive[A](body: Stream[IO, Byte], limit: Long)(tooLarge: => AppError)(f: Path => Res[A]): Res[A] =
+    Files[IO].tempFile.use { tmp =>
+      body.take(limit + 1).through(Files[IO].writeAll(tmp)).compile.drain *>
+        Files[IO].size(tmp).flatMap(size => if size > limit then IO.pure(Left(tooLarge)) else f(tmp))
+    }
+}
+
+/** 鍵（公開リンクなど）ごとに、同時に動かす処理の数を limit までにする（ノードのメモリで数える）。 */
+final class InFlight[K](limit: Int) {
+  private val counts = new java.util.concurrent.ConcurrentHashMap[K, Integer]()
+
+  private def acquire(k: K): IO[Boolean] = IO {
+    var ok = false
+    counts.compute(
+      k,
+      (_, n) => {
+        val cur = if n == null then 0 else n.intValue
+        ok = cur < limit
+        val next = if ok then cur + 1 else cur
+        if next == 0 then null else Integer.valueOf(next)
+      }
+    )
+    ok
+  }
+
+  private def release(k: K): IO[Unit] =
+    IO(counts.computeIfPresent(k, (_, n) => if n.intValue <= 1 then null else Integer.valueOf(n.intValue - 1))).void
+
+  /** 空きがあれば run、なければ busy。 */
+  def guard[A](k: K)(busy: => IO[A])(run: => IO[A]): IO[A] =
+    Resource.make(acquire(k))(ok => release(k).whenA(ok)).use(ok => if ok then run else busy)
 }

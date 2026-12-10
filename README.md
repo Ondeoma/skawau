@@ -85,7 +85,7 @@ java -cp 'dist/lib/*' skawau.app.Main
 
 Docker で動かす例（アプリ・DB・S3 互換ストレージ・ONLYOFFICE）は [deploy/docker-compose.example.yml](deploy/docker-compose.example.yml)。
 
-主な環境変数（すべては `modules/app/src/main/scala/skawau/app/Main.scala` の `Config`）:
+主な環境変数（すべては `modules/app/src/main/scala/skawau/app/Config.scala`）:
 
 | 変数 | 内容 |
 |---|---|
@@ -100,9 +100,11 @@ Docker で動かす例（アプリ・DB・S3 互換ストレージ・ONLYOFFICE�
 | `ONLYOFFICE_URL` | ブラウザから見た Document Server の URL（未設定なら ONLYOFFICE 連携なし。Office 文書はダウンロードだけ） |
 | `ONLYOFFICE_JWT_SECRET` | Document Server の `JWT_SECRET` と同じ値（必須。32文字以上） |
 | `ONLYOFFICE_INTERNAL_URL` | このサーバーから見た Document Server の URL（既定は `ONLYOFFICE_URL`） |
-| `ONLYOFFICE_APP_URL` | Document Server から見たこのサーバーの URL（既定は `PUBLIC_URL`） |
-| `MAX_UPLOAD_MB` | 1ファイルの上限（既定 10240 = 10GB） |
-| `DEFAULT_QUOTA_MB` | ユーザーの容量の既定の上限（未設定なら無制限。管理画面でユーザーごとに変えられる） |
+| `ONLYOFFICE_APP_URL` | Document Server から見たこのサーバーの URL（既定は `PUBLIC_URL`）。内部のアドレスにするときは [docs/operations.md](docs/operations.md) の「Document Server を踏み台にさせない」（`ALLOW_PRIVATE_IP_ADDRESS` は使わない） |
+| `MAX_UPLOAD_MB` | 1ファイルの上限（既定 10240 = 10GB）。`Content-Length` が上限か残りの容量を超えていれば、本文を読まずに断る |
+| `PUBLIC_UPLOAD_MAX_MB` | 公開リンク（ログインしない人）からの 1 ファイルの上限（既定 1024 = 1GB。`MAX_UPLOAD_MB` を超えない）。同時にアップロードできるのはリンクごと・ノードごとに 4 本まで |
+| `MAX_CONCURRENT_UPLOADS` | ノードごとに同時に受け取るアップロードの数（既定 64。超えたら 503（`SKAWAU-2030`））。一時ディスクを使い切らせないため |
+| `DEFAULT_QUOTA_MB` | ユーザーの容量の既定の上限（既定 51200 = 50GB。`0` で無制限（起動時に警告を出す）。管理画面でユーザーごとに変えられる） |
 | `VERSIONS_KEPT` | 残す以前の版の数（既定 30） |
 | `TRASH_DAYS` | ごみ箱のものを完全に削除するまでの日数（既定 30） |
 | `STATIC_DIR` | ビルド済みの画面（`dist/static`） |
@@ -112,7 +114,7 @@ Docker で動かす例（アプリ・DB・S3 互換ストレージ・ONLYOFFICE�
 | `LOG_FORMAT` / `LOG_LEVEL` | 標準出力のログの形（`text`（既定）・`json`）と水準（既定 `INFO`）。ログにはトレースの ID と操作したユーザーが付く |
 | `SKORIMAKO_RUM_TOKEN` / `SKORIMAKO_RUM_URL` / `SKORIMAKO_RUM_SAMPLE_RATE` | 画面のブラウザの観測（skorimako の RUM）。トークンは skorimako の管理の画面で登録したアプリのもの。URL を省略すると `SKORIMAKO_URL` |
 | `VAPID_SUBJECT` | プッシュ通知（PWA）の連絡先（`mailto:…` か `https://…`。省略すると `PUBLIC_URL`）。VAPID の鍵は初回の起動で作って DB に保存する |
-| `RATE_LIMIT_AUTH` / `RATE_LIMIT_PUBLIC` | IP ごとの1分あたりの回数の上限。ログインと OAuth の認可の画面（`/auth/…`・`/oauth/authorize`、既定 20）と、OAuth のトークンの発行・失効（`/oauth/token`・`/oauth/revoke`）・公開リンク（`/api/public/…`）（既定 120）。0 なら制限しない。ノードごとに数える。公開リンクへのアップロードは数えない。超えたら 429（`SKAWAU-1018`）と `Retry-After` |
+| `RATE_LIMIT_AUTH` / `RATE_LIMIT_PUBLIC` | IP ごとの1分あたりの回数の上限。ログインと OAuth の認可の画面（`/auth/…`・`/oauth/authorize`、既定 20）と、OAuth のトークンの発行・失効（`/oauth/token`・`/oauth/revoke`）・公開リンク（`/api/public/…`）（既定 120）。0 なら制限しない。ノードごとに数える。公開リンクへのアップロードは別の枠 `RATE_LIMIT_PUBLIC_UPLOAD`（既定 600。1 ファイルにつき 1 回）で数える。超えたら 429（`SKAWAU-1018`）と `Retry-After` |
 | `TRUSTED_PROXIES` | リバースプロキシの IP か CIDR（カンマ区切り）。ここから来た要求だけ `X-Forwarded-For` を信じて、回数を数える IP を決める。リバースプロキシの後ろに置くときは必ず設定する（未設定だと、全員がプロキシの IP として数えられる） |
 | `BIND_HOST` | 待ち受けるアドレス（既定 `0.0.0.0`。`DEV_LOGIN` のときは既定 `127.0.0.1`） |
 | `DEV_LOGIN` | `true` で開発用のログイン（名前だけ。OIDC を設定しないときだけ）。`PUBLIC_URL` が手元（`localhost`・`127.0.0.1`・`[::1]`・`*.localhost`）か、sweka のプレビュー（`DEPLOY_ENV=preview`）のときだけ使える（それ以外では起動しない） |

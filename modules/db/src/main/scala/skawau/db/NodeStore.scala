@@ -3,6 +3,7 @@ package skawau.db
 import sbirds.db.*
 import sbirds.shared.AppError
 import cats.effect.*
+import cats.effect.syntax.all.*
 import cats.syntax.all.*
 import doobie.*
 import doobie.implicits.*
@@ -122,6 +123,17 @@ final class NodeStore(xa: Transactor[IO]) extends TxStore(xa) {
     Option[Node]
   ] = (fr"select" ++ cols ++ fr"from node n where n.id = $id and" ++ alive).query[Node].option
 
+  /** まとめて取る（生きているものだけ。権限は見ない。ids の順）。 */
+  def findMany(ids: List[UUID]): IO[List[Node]] =
+    if ids.isEmpty then IO.pure(Nil)
+    else
+      tx((fr"select" ++ cols ++ fr"from node n where n.id = any(${ids.distinct.toArray}) and" ++ alive).query[Node].to[
+        List
+      ]).map { ns =>
+        val byId = ns.map(n => n.id -> n).toMap
+        ids.distinct.flatMap(byId.get)
+      }
+
   /** ごみ箱にあるものも含めて取る。 */
   def findAny(id: UUID): IO[Option[Node]] =
     tx((fr"select" ++ cols ++ fr"from node n where n.id = $id").query[Node].option)
@@ -150,12 +162,24 @@ final class NodeStore(xa: Transactor[IO]) extends TxStore(xa) {
       )
 
   /** フォルダの中身（名前順。フォルダが先）。 */
-  def children(v: Viewer, folderId: UUID): IO[List[NodeDto]] =
-    tx(dtos(
+  def children(v: Viewer, folderId: UUID): IO[List[NodeDto]] = tx(childrenC(v, folderId))
+
+  private def childrenC(v: Viewer, folderId: UUID): ConnectionIO[List[NodeDto]] =
+    dtos(
       v,
       fr"n.parent_id = $folderId and n.deleted_at is null",
       fr"order by n.is_dir desc, lower(n.name)"
-    )).map(_.map(_._2))
+    ).map(_.map(_._2))
+
+  /** フォルダを開いたときの中身（自分・子・パンくず・共有されたものか）。1 つのトランザクションで取る。 */
+  def folder(v: Viewer, n: Node): IO[FolderDto] = tx(
+    for {
+      d <- dtos(v, fr"n.id = ${n.id}").map(_.head._2)
+      items <- childrenC(v, n.id)
+      cs <- crumbsC(v, List(n))
+      (path, inShare) = cs.getOrElse(n.id, (Nil, false))
+    } yield FolderDto(d, path, items, inShare)
+  )
 
   /** 子の名前（同じ名前の確認用）。 */
   def childNamed(parentId: UUID, name: String): IO[Option[Node]] = tx(childNamedC(parentId, name))
@@ -184,7 +208,7 @@ final class NodeStore(xa: Transactor[IO]) extends TxStore(xa) {
   def subtree(node: Node): IO[List[(Node, String)]] = tx(subtreeC(node))
 
   private def subtreeC(node: Node): ConnectionIO[List[(Node, String)]] =
-    (fr"select" ++ cols ++ fr"from node n where ${node.id} = any(n.ancestors) and" ++ alive ++
+    (fr"select" ++ cols ++ fr"from node n where n.ancestors @> array[${node.id}]::uuid[] and" ++ alive ++
       fr"order by cardinality(n.ancestors), lower(n.name)")
       .query[Node].to[List].map { ns =>
         val names = scala.collection.mutable.Map(node.id -> "")
@@ -209,24 +233,24 @@ final class NodeStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   /** 見ている人がたどれるパンくず（共有されたものなら共有の起点から）と、共有されたものか。 */
   def crumbs(v: Viewer, nodes: List[Node]): IO[Map[UUID, (List[Crumb], Boolean)]] =
-    if nodes.isEmpty then IO.pure(Map.empty)
-    else
-      tx {
-        val ids = nodes.flatMap(_.lineage).distinct.toArray
-        for {
-          names <- sql"select id, name from node where id = any($ids)".query[(UUID, String)].to[List].map(_.toMap)
-          shared <- (fr"select s.node_id from share s where s.node_id = any($ids) and" ++ toViewer(v)).query[
-            UUID
-          ].to[List].map(_.toSet)
-        } yield nodes.map { n =>
-          val line = n.lineage
-          if n.ownerId == v.userId then n.id -> (line.map(id => Crumb(id, names.getOrElse(id, ""))), false)
-          else {
-            val start = line.indexWhere(shared.contains)
-            n.id -> (line.drop(math.max(start, 0)).map(id => Crumb(id, names.getOrElse(id, ""))), true)
-          }
-        }.toMap
+    if nodes.isEmpty then IO.pure(Map.empty) else tx(crumbsC(v, nodes))
+
+  private def crumbsC(v: Viewer, nodes: List[Node]): ConnectionIO[Map[UUID, (List[Crumb], Boolean)]] = {
+    val ids = nodes.flatMap(_.lineage).distinct.toArray
+    for {
+      names <- sql"select id, name from node where id = any($ids)".query[(UUID, String)].to[List].map(_.toMap)
+      shared <- (fr"select s.node_id from share s where s.node_id = any($ids) and" ++ toViewer(v)).query[
+        UUID
+      ].to[List].map(_.toSet)
+    } yield nodes.map { n =>
+      val line = n.lineage
+      if n.ownerId == v.userId then n.id -> (line.map(id => Crumb(id, names.getOrElse(id, ""))), false)
+      else {
+        val start = line.indexWhere(shared.contains)
+        n.id -> (line.drop(math.max(start, 0)).map(id => Crumb(id, names.getOrElse(id, ""))), true)
       }
+    }.toMap
+  }
 
   /** 一覧の項目に場所（親のパス）を付ける。 */
   def withPaths(v: Viewer, items: List[(Node, NodeDto)]): IO[List[NodeHitDto]] =
@@ -457,7 +481,7 @@ final class NodeStore(xa: Transactor[IO]) extends TxStore(xa) {
           etag = ${newEtag()}
           where id = ${node.id}""".update.run *>
       sql"""update node set ancestors = ${dest.lineage.toArray} || ancestors[array_position(ancestors, ${node.id}):]
-            where ${node.id} = any(ancestors)""".update.run.void
+            where ancestors @> array[${node.id}]::uuid[]""".update.run.void
 
   /** S3 の中身を後で消すよう積む。 */
   private def queueBlobsC(keys: List[String]): ConnectionIO[Unit] =
@@ -479,10 +503,10 @@ final class NodeStore(xa: Transactor[IO]) extends TxStore(xa) {
           _ <- detachTrashedC(node).whenA(target.ownerId != node.ownerId)
           _ <- reparentC(node, target, name)
           _ <-
-          (sql"update node set owner_id = ${target.ownerId} where id = ${node.id} or ${node.id} = any(ancestors)".update.run *>
+          (sql"update node set owner_id = ${target.ownerId} where id = ${node.id} or ancestors @> array[${node.id}]::uuid[]".update.run *>
             // 共有・リンクも新しい所有者のものにする（前の所有者が操作し続けられないように）
             sql"""update share set owner_id = ${target.ownerId}
-                       where node_id in (select id from node where id = ${node.id} or ${node.id} = any(ancestors))""".update.run)
+                       where node_id in (select id from node where id = ${node.id} or ancestors @> array[${node.id}]::uuid[])""".update.run)
             .whenA(target.ownerId != node.ownerId)
           _ <- node.parentId.traverse_(touchParent) *> touchParent(target.id)
           n <- findC(node.id).map(_.get)
@@ -499,7 +523,8 @@ final class NodeStore(xa: Transactor[IO]) extends TxStore(xa) {
     for {
       root <- rootC(node.ownerId)
       ts <-
-      (fr"select" ++ cols ++ fr"from node n where ${node.id} = any(n.ancestors) and n.deleted_at is not null").query[
+      (fr"select" ++ cols ++
+        fr"from node n where n.ancestors @> array[${node.id}]::uuid[] and n.deleted_at is not null").query[
         Node
       ].to[List]
       tops = ts.filterNot(t => ts.exists(o => t.ancestors.contains(o.id)))
@@ -528,7 +553,8 @@ final class NodeStore(xa: Transactor[IO]) extends TxStore(xa) {
                      copyBlob: String => IO[String]): IO[Either[AppError, Node]] =
     subtree(node).flatMap { desc =>
       val all = (node, "") :: desc
-      all.traverse((n, _) => n.blobKey.traverse(copyBlob).map(n.id -> _)).flatMap { keys =>
+      // S3 の複製は数個ずつ並べて行う
+      all.parTraverseN(4)((n, _) => n.blobKey.traverse(copyBlob).map(n.id -> _)).flatMap { keys =>
         val newKeys = keys.toMap
         val ids = all.map((n, _) => n.id -> UUID.randomUUID()).toMap
         val created = newKeys.values.flatten.toList
@@ -583,7 +609,7 @@ final class NodeStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   def trashList(ownerId: UUID): IO[List[TrashItemDto]] = tx(
     sql"""select n.id, n.name, n.is_dir,
-                 case when n.is_dir then coalesce((select sum(c.size) from node c where n.id = any(c.ancestors) and not c.is_dir), 0) else n.size end::bigint,
+                 case when n.is_dir then coalesce((select sum(c.size) from node c where c.ancestors @> array[n.id] and not c.is_dir), 0) else n.size end::bigint,
                  n.deleted_at, coalesce(n.trash_path, '/' || n.name), u.id, u.name, u.avatar_url
           from node n left join app_user u on u.id = n.deleted_by
           where n.owner_id = $ownerId and n.deleted_at is not null order by n.deleted_at desc"""
@@ -601,6 +627,12 @@ final class NodeStore(xa: Transactor[IO]) extends TxStore(xa) {
       )
       .to[List]
   )
+
+  /** ごみ箱にある起点のノードすべて（所有者のもの。ごみ箱にあるものの中にあるものは除く）。ごみ箱を空にするときに使う。 */
+  def trashRoots(ownerId: UUID): IO[List[Node]] =
+    tx((fr"select" ++ cols ++ fr"from node n where n.owner_id = $ownerId and n.deleted_at is not null").query[Node].to[
+      List
+    ]).map(ts => ts.filterNot(t => ts.exists(o => t.ancestors.contains(o.id))))
 
   /** ごみ箱にある起点のノード（所有者のもの）。 */
   def trashed(ownerId: UUID, id: UUID): IO[Option[Node]] =
@@ -628,8 +660,8 @@ final class NodeStore(xa: Transactor[IO]) extends TxStore(xa) {
   def purge(node: Node, actor: Actor): IO[Unit] = tx(
     for {
       _ <- sql"""insert into blob_trash (key)
-                 select blob_key from node where (id = ${node.id} or ${node.id} = any(ancestors)) and blob_key is not null
-                 union select v.blob_key from file_version v join node n on n.id = v.node_id where n.id = ${node.id} or ${node.id} = any(n.ancestors)
+                 select blob_key from node where (id = ${node.id} or ancestors @> array[${node.id}]::uuid[]) and blob_key is not null
+                 union select v.blob_key from file_version v join node n on n.id = v.node_id where n.id = ${node.id} or n.ancestors @> array[${node.id}]::uuid[]
                  on conflict do nothing""".update.run
       p <- sql"select coalesce(trash_path, name) from node where id = ${node.id}".query[String].unique
       _ <- sql"delete from node where id = ${node.id}".update.run

@@ -9,6 +9,7 @@ import org.http4s.headers.{`Content-Length`, `Content-Type`}
 import fs2.io.file.Files
 import sbirds.storage.BlobStore
 import sbirds.auth.Crypto
+import sbirds.shared.AppError
 import skawau.auth.ApiKeys
 import skawau.core.*
 import skawau.db.*
@@ -47,7 +48,12 @@ final class UserRoutes(users: UserStore,
     authed(req)(s => me(s).flatMap(m => sessions.appNames(req).flatMap(n => Ok(m.copy(appNames = n)))))
 
   private def patchMe(req: Request[IO]): IO[Response[IO]] =
-    authed(req)(s => body[UpdateMeReq](req)(r => users.updateMe(s.userId, r.name) *> NoContent()))
+    authed(req)(s =>
+      body[UpdateMeReq](req)(r =>
+        if r.name.exists(_.trim.length > MaxName) then err(ErrorCode.TextTooLong, s"名前は $MaxName 文字までです")
+        else users.updateMe(s.userId, r.name) *> NoContent()
+      )
+    )
 
   private def putMeAvatar(req: Request[IO]): IO[Response[IO]] =
     sessionOnly(req) { s =>
@@ -91,6 +97,7 @@ final class UserRoutes(users: UserStore,
       body[CreateApiKeyReq](req) { r =>
         val scopes = r.scopes.map(_.trim.toLowerCase).distinct
         if r.name.trim.isEmpty then err(ErrorCode.NameRequired)
+        else if r.name.trim.length > MaxName then err(ErrorCode.TextTooLong, s"名前は $MaxName 文字までです")
         else if scopes.isEmpty || !scopes.forall(ApiScope.all.contains) then
           err(ErrorCode.ApiKeyScopeInvalid)
         else if scopes.contains(ApiScope.Admin) && !s.isAdmin then err(ErrorCode.ApiKeyAdminScopeAdminOnly)
@@ -163,18 +170,20 @@ final class UserRoutes(users: UserStore,
 
   /** 本文（画像）を一時ファイルに受け取って S3 に置く。 */
   private def storeAvatar(s: AuthSession, store: BlobStore, ct: String, body: fs2.Stream[IO, Byte]): IO[Response[IO]] =
-    Files[IO].tempFile.use { tmp =>
-      body.take(avatarMaxBytes + 1).through(Files[IO].writeAll(tmp)).compile.drain *> Files[IO].size(tmp).flatMap {
-        size =>
-          if size > avatarMaxBytes then err(ErrorCode.AvatarTooLarge, s"画像が大きすぎます（上限 ${Bytes.format(avatarMaxBytes)}）")
-          else if size == 0 then err(ErrorCode.AvatarEmpty)
-          else {
-            val key = s"avatars/${s.userId}/${UUID.randomUUID()}"
-            store.put(key, tmp, ct) *> replaceAvatar(s.userId, Some(key)) *>
-              users.find(s.userId).flatMap(u => Ok(Json.obj("avatarUrl" -> u.flatMap(_.avatarUrl).asJson)))
-          }
-      }
-    }
+    respond(TempBody.receive(body, avatarMaxBytes)(
+      AppError(ErrorCode.AvatarTooLarge, s"画像が大きすぎます（上限 ${Bytes.format(avatarMaxBytes)}）")
+    )(tmp =>
+      Files[IO].size(tmp).flatMap(size =>
+        if size == 0 then IO.pure(Left(AppError(ErrorCode.AvatarEmpty)))
+        else {
+          val key = s"avatars/${s.userId}/${UUID.randomUUID()}"
+          (store.put(key, tmp, ct) *> replaceAvatar(s.userId, Some(key)) *> users.find(s.userId)).map(Right(_))
+        }
+      )
+    ))(u => Ok(Json.obj("avatarUrl" -> u.flatMap(_.avatarUrl).asJson)))
+
+  /** 表示名・APIキーの名前の長さの上限。 */
+  private val MaxName = 100
 
   private def me(s: AuthSession): IO[MeDto] =
     files.quota(s.user).map(q =>

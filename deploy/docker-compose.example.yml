@@ -1,8 +1,16 @@
 # 1台で動かす例: skawau アプリ + PostgreSQL(PGroonga) + S3 互換ストレージ(ScalaS3) + ONLYOFFICE Document Server
 # 前に HTTPS のリバースプロキシ（Caddy・nginx など）を置き、
-#   https://files.example.com  → app:8080
-#   https://office.example.com → office:80
-# へ振り分けることを想定しています。値はすべて例です。.env に書いて `docker compose --env-file .env -f deploy/docker-compose.example.yml up -d`。
+#   https://files.example.com  → 127.0.0.1:8080（app）
+#   https://office.example.com → 127.0.0.1:8081（office）
+# へ振り分けることを想定しています。値はすべて例です。
+#
+# Document Server は、編集中の利用者が指定した URL（「URL から画像を挿入」など）も取りに行くため、
+# 内部のアドレス（DB・S3・クラウドのメタデータなど）に届かないようにしています:
+#   - Document Server → skawau は公開の URL（PUBLIC_URL. リバースプロキシ経由）で届かせる（ONLYOFFICE_APP_URL は付けない）
+#   - Document Server の ALLOW_PRIVATE_IP_ADDRESS は付けない（プライベートアドレスへの要求を断る既定のまま）
+#   - Document Server は DB・S3 と別の Docker のネットワーク（office）に置く
+# 公開の URL が内部のアドレスに解決される環境では、docs/operations.md の「プライベートアドレス」の手順で、
+# 許可するアドレスだけを足してください。.env に書いて `docker compose --env-file .env -f deploy/docker-compose.example.yml up -d`。
 #
 # アプリのイメージは scripts/dist.sh のあと `docker build -f deploy/docker/app.Dockerfile -t skawau-app .` で作ります。
 name: skawau
@@ -28,12 +36,14 @@ services:
       S3_ACCESS_KEY: ${S3_ACCESS_KEY}
       S3_SECRET_KEY: ${S3_SECRET_KEY}
       ONLYOFFICE_URL: https://office.example.com     # ブラウザから
-      ONLYOFFICE_INTERNAL_URL: http://office          # アプリから（同じ Docker のネットワーク）
-      ONLYOFFICE_APP_URL: http://app:8080             # Document Server から
+      ONLYOFFICE_INTERNAL_URL: http://office          # アプリから（office のネットワーク）
+      # Document Server からは PUBLIC_URL で届かせる（ONLYOFFICE_APP_URL は既定の PUBLIC_URL のまま）
       ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET}
       DEFAULT_QUOTA_MB: "51200"
       NODE_ID: app1                                # 台ごとに変える（同じ値だと、1 台だけで動かす定期の処理が全台で動く）
+      TRUSTED_PROXIES: 172.16.0.0/12               # リバースプロキシ（ここでは Docker のブリッジ経由）の IP か CIDR
     ports: ["127.0.0.1:8080:8080"]
+    networks: [backend, office]
   db:
     image: groonga/pgroonga:4.1.0-alpine-17-slim
     restart: unless-stopped
@@ -46,6 +56,7 @@ services:
       test: ["CMD", "pg_isready", "-U", "skawau"]
       interval: 5s
       retries: 30
+    networks: [backend]
   s3:
     build: { context: ./docker, dockerfile: scalas3.Dockerfile }
     image: skawau-scalas3
@@ -54,6 +65,7 @@ services:
       SCALAS3_ACCESS_KEY: ${S3_ACCESS_KEY}
       SCALAS3_SECRET_KEY: ${S3_SECRET_KEY}
     volumes: ["s3data:/var/lib/scalas3/data"]
+    networks: [backend]
   office:
     image: onlyoffice/documentserver:9.1
     restart: unless-stopped
@@ -62,9 +74,13 @@ services:
       JWT_SECRET: ${ONLYOFFICE_JWT_SECRET}
       JWT_HEADER: Authorization
       JWT_IN_BODY: "true"
-      ALLOW_PRIVATE_IP_ADDRESS: "true"   # 同じネットワークの app（プライベートアドレス）から文書を取るため
+      # ALLOW_PRIVATE_IP_ADDRESS は付けない（付けると、編集できる人が Document Server を踏み台に内部のアドレスへ要求できる）
     volumes: ["officedata:/var/www/onlyoffice/Data", "officelog:/var/log/onlyoffice"]
     ports: ["127.0.0.1:8081:80"]
+    networks: [office]   # DB・S3 のネットワーク（backend）には入れない
+networks:
+  backend:
+  office:
 volumes:
   pgdata:
   s3data:

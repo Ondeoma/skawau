@@ -36,7 +36,11 @@ object Config {
   private val oauthItemError =
     "OAUTH_CLIENTS の各要素には id・secret（16文字以上）・redirectUri（https://）を指定してください（scopes は read・write）"
 
-  def load: IO[AppConfig] = IO.fromEither(
+  /** 容量の既定の上限（MB. DEFAULT_QUOTA_MB. 0 なら無制限）。 */
+  private val DefaultQuotaMb = 51200L
+
+  /** version はアプリの版（/api/client-config で返す）。 */
+  def load(version: String): IO[AppConfig] = IO.fromEither(
     (for {
       dbUrl <- required("DATABASE_URL")
       dbUser <- required("DATABASE_USER")
@@ -60,6 +64,7 @@ object Config {
         case None => Left("APP_SECRET（16文字以上の秘密の値）を設定してください")
       }
       off <- office(pub)
+      maxUpload = long("MAX_UPLOAD_MB").getOrElse(10240L) * 1024 * 1024
       clients <-
         OAuthClient.fromEnv(OAuthClient.Rules(itemError = oauthItemError, scopeError = Some(_ => oauthItemError)))
     } yield AppConfig(
@@ -74,10 +79,15 @@ object Config {
         publicUrl = pub,
         appSecret = secret,
         devLogin = devLogin,
-        maxUploadBytes = long("MAX_UPLOAD_MB").getOrElse(10240L) * 1024 * 1024,
-        defaultQuota = long("DEFAULT_QUOTA_MB").filter(_ > 0).map(_ * 1024 * 1024),
+        maxUploadBytes = maxUpload,
+        // 公開リンク（ログインしない人）からの 1 ファイルの上限（既定 1024MB. MAX_UPLOAD_MB を超えない）
+        publicUploadMaxBytes = math.min(maxUpload, long("PUBLIC_UPLOAD_MAX_MB").getOrElse(1024L) * 1024 * 1024),
+        maxConcurrentUploads = int("MAX_CONCURRENT_UPLOADS").filter(_ > 0).getOrElse(64),
+        // 未設定なら 50GB。0 で無制限（起動時に警告を出す）
+        defaultQuota = Some(long("DEFAULT_QUOTA_MB").getOrElse(DefaultQuotaMb)).filter(_ > 0).map(_ * 1024 * 1024),
         versionsKept = int("VERSIONS_KEPT").getOrElse(30),
         trashDays = int("TRASH_DAYS").getOrElse(30),
+        version = version,
         office = off,
         oauthClients = clients
       ),
@@ -93,7 +103,8 @@ object Config {
         )
       ),
       nodeId = opt("NODE_ID").getOrElse(java.net.InetAddress.getLocalHost.getHostName + "-" +
-        java.util.UUID.randomUUID().toString.take(8))
+        java.util.UUID.randomUUID().toString.take(8)),
+      publicUploadsPerMinute = int("RATE_LIMIT_PUBLIC_UPLOAD").getOrElse(600)
     )).left.map(new IllegalArgumentException(_))
   )
 }

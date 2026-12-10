@@ -2,18 +2,18 @@ package skawau.api
 
 import cats.effect.*
 import cats.syntax.all.*
-import io.circe.Json
 import io.circe.syntax.*
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import sbirds.auth.Crypto
+import sbirds.shared.AppError
 import sbirds.db.SharedCounter
-import skawau.auth.{Jwt, Passwords}
+import skawau.auth.{Passwords, Signed}
 import skawau.core.*
 import skawau.db.*
 import skawau.shared.*
 
-import java.time.{Instant, LocalDate}
+import java.time.Instant
 import java.util.UUID
 import scala.concurrent.duration.*
 
@@ -29,7 +29,8 @@ final class PublicRoutes(files: FileService,
                          notifier: Notifier,
                          failures: SharedCounter,
                          val sessions: SessionAuth,
-                         cfg: ApiConfig) extends RouteSupport {
+                         cfg: ApiConfig,
+                         clientKey: Request[IO] => Option[String] = _ => None) extends RouteSupport {
 
   val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
     case req @ GET -> Root / "api" / "public" / token => getPublic(req, token)
@@ -45,6 +46,9 @@ final class PublicRoutes(files: FileService,
   private def getPublic(req: Request[IO], token: String): IO[Response[IO]] =
     link(token).flatMap {
       case None => err(ErrorCode.LinkNotFoundOrExpired)
+      // パスワードを確かめるまでは、要ることと種類（ファイルかフォルダか）・権限だけを返す（名前・所有者・メモも守る）
+      case Some((sh, n)) if !unlocked(req, sh) =>
+        Ok(PublicInfoDto(token, "", n.isDir, 0L, None, sh.permission, "", None, true, LockedRoot, None))
       case Some((sh, n)) =>
         nodes.dto(ownerViewer(sh), n.id).flatMap(d =>
           Ok(PublicInfoDto(
@@ -56,7 +60,7 @@ final class PublicRoutes(files: FileService,
             sh.permission,
             d.fold("")(_.owner.name),
             sh.expiresAt.map(_.toString),
-            !unlocked(req, sh),
+            false,
             n.id,
             sh.label
           ))
@@ -67,36 +71,41 @@ final class PublicRoutes(files: FileService,
     body[PasswordReq](req)(r =>
       link(token).flatMap {
         case None => err(ErrorCode.LinkNotFound)
+        // パスワードのないリンクは確かめる物がない（失敗として数えない）
+        case Some((sh, _)) if sh.passwordHash.isEmpty => NoContent()
         case Some((sh, _)) =>
-          val now = Instant.now()
-          failures.count(failureKey(sh.id)).flatMap(n =>
-            if n >= MaxFailures then err(ErrorCode.LinkPasswordLocked)
+          // 先に 1 回分を数えてから確かめる（並べて送って、上限を超えて試せないように）。正しければ数え直す
+          val keys = failureKeys(req, sh.id)
+          keys.traverse((k, max) => failures.hit(k, FailureWindow).map(_ > max)).flatMap(over =>
+            if over.exists(identity) then err(ErrorCode.LinkPasswordLocked)
             else
-              sh.passwordHash.fold(IO.pure(Option(false)))(h => verifyPassword(r.password, h)).flatMap {
+              verifyPassword(r.password, sh.passwordHash.get).flatMap {
                 case None => err(ErrorCode.LinkBusy)
-                case Some(true) =>
-                  val claims = Json.obj(
-                    "sid" -> sh.id.asJson,
-                    "ph" -> sh.passwordHash.map(passwordMark).asJson,
-                    "exp" -> now.plusSeconds(86400).getEpochSecond.asJson
-                  )
-                  val c = ResponseCookie(
-                    cookieName(token),
-                    Jwt.sign(claims, cfg.appSecret),
-                    maxAge = Some(86400L),
-                    path = Some(cookiePath(token)),
-                    httpOnly = true,
-                    secure = cfg.cookieSecure,
-                    sameSite = Some(SameSite.Lax)
-                  )
-                  NoContent().map(_.addCookie(c))
-                case Some(false) =>
-                  failures.hit(failureKey(sh.id), FailureWindow) *> IO.sleep(1.second) *>
-                    err(ErrorCode.LinkPasswordWrong)
+                case Some(true) => keys.traverse_((k, _) => failures.reset(k)) *>
+                    NoContent().map(_.addCookie(linkCookie(token, sh)))
+                case Some(false) => IO.sleep(1.second) *> err(ErrorCode.LinkPasswordWrong)
               }
           )
       }
     )
+
+  /** パスワードを確かめたあとに渡す Cookie（そのリンクのパスだけに効く。24時間）。 */
+  private def linkCookie(token: String, sh: ShareRow): ResponseCookie = {
+    val value = Signed.sign(Signed.Link, cfg.appSecret)(
+      "sid" -> sh.id.asJson,
+      "ph" -> sh.passwordHash.map(passwordMark).asJson,
+      "exp" -> Instant.now().plusSeconds(86400).getEpochSecond.asJson
+    )
+    ResponseCookie(
+      cookieName(token),
+      value,
+      maxAge = Some(86400L),
+      path = Some(cookiePath(token)),
+      httpOnly = true,
+      secure = cfg.cookieSecure,
+      sameSite = Some(SameSite.Lax)
+    )
+  }
 
   private def getPublicFolder(req: Request[IO], token: String): IO[Response[IO]] =
     withLink(req, token, param(req, "id").flatMap(uuidOpt)) {
@@ -128,7 +137,7 @@ final class PublicRoutes(files: FileService,
       (sh, root, _) =>
         if !grant(sh).canRead then err(ErrorCode.LinkDownloadNotAllowed)
         else
-          idsParam(req, "ids").traverse(nodes.find).map(_.flatten.filter(n =>
+          nodes.findMany(idsParam(req, "ids").take(MaxZipItems)).map(_.filter(n =>
             n.id == root.id || n.ancestors.contains(root.id)
           )).flatMap { ns =>
             val items = if ns.isEmpty then List(root) else ns
@@ -144,9 +153,13 @@ final class PublicRoutes(files: FileService,
           case (None, _) => err(ErrorCode.NameParamRequired)
           case (Some(name), _) =>
             val rel = if grant(sh).canEdit then param(req, "path").map(Names.segments).getOrElse(Nil) else Nil
-            respond(files.receive(req.body)(tmp =>
-              files.upload(actor, ownerViewer(sh), dir.id, rel, name, tmp, OnConflict.Rename)
-            )) { n =>
+            // リンクごとに同時の本数を絞り、1 ファイルの上限も PUBLIC_UPLOAD_MAX_MB にする（容量は所有者のもの）
+            val received = uploading.guard(sh.id)(IO.pure(Left(AppError(ErrorCode.LinkUploadBusy))))(
+              files.receiveFor(req, sh.ownerId, max = cfg.publicUploadMaxBytes)(tmp =>
+                files.upload(actor, ownerViewer(sh), dir.id, rel, name, tmp, OnConflict.Rename)
+              )
+            )
+            respond(received) { n =>
               notifier.notify(
                 List(sh.ownerId),
                 NotificationKind.Uploaded,
@@ -179,7 +192,7 @@ final class PublicRoutes(files: FileService,
         else
           okJson(office.config(
             n,
-            (s"link-${Crypto.randomToken(6)}", "ゲスト"),
+            (OfficeService.linkUserId(sh.id), "ゲスト"),
             grant(sh).canEdit,
             None,
             Some(s"/s/$token"),
@@ -196,33 +209,50 @@ final class PublicRoutes(files: FileService,
   private def unlocked(req: Request[IO], sh: ShareRow): Boolean =
     sh.passwordHash.forall(h =>
       req.cookies.find(_.name == cookieName(sh.token.get)).exists(c =>
-        Jwt.verify(c.content, cfg.appSecret).toOption.exists(j =>
+        Signed.verify(c.content, cfg.appSecret, Signed.Link).toOption.exists(j =>
           j.hcursor.get[UUID]("sid").contains(sh.id) && j.hcursor.get[String]("ph").contains(passwordMark(h))
         )
       )
     )
 
-  // パスワードの総当たりを防ぐ。リンクごとに15分で10回まで間違えられる（全ノードで共有して数える. ノードのメモリで数えると
-  // 複数台の構成で上限がノードの数だけ増えるため）。ハッシュ（PBKDF2）の計算はノードごとに同時に4つまで（大量に送りつけて CPU を使い切らせないように）
+  // パスワードの総当たりを防ぐ。15分の間に、リンクと IP の組ごとに 10 回、リンクごとに 100 回まで間違えられる
+  // （全ノードで共有して数える. ノードのメモリで数えると複数台の構成で上限がノードの数だけ増えるため）。
+  // 組ごとの枠があるので、だれかが 10 回間違えても、ほかの IP の人は開ける（リンクごとの枠は、IP を変えながらの総当たりへの備え）。
+  // IP の分からない要求（MCP の call_api が内部で呼ぶもの）はリンクごとの枠だけで数える。
+  // ハッシュ（PBKDF2）の計算はノードごとに同時に4つまで（大量に送りつけて CPU を使い切らせないように）
   private val MaxFailures = 10
+  private val MaxLinkFailures = 100
   private val FailureWindow = 15.minutes
-  private def failureKey(id: UUID) = s"link-password:$id"
+  private def failureKeys(req: Request[IO], id: UUID): List[(String, Int)] =
+    (s"link-password:$id" -> MaxLinkFailures) ::
+      clientKey(req).map(ip => s"link-password:$id:$ip" -> MaxFailures).toList
   private val hashing = new java.util.concurrent.Semaphore(4)
 
-  /** パスワードを確かめる（混み合っていて計算できなければ None）。 */
+  /**
+   * パスワードを確かめる（混み合っていて計算できなければ None）。作成・変更では前後の空白を除いて保存するので、除いたものでも確かめる
+   * （空白を除かずに保存していた以前のリンクのため、入力そのままでも確かめる）。
+   */
   private def verifyPassword(password: String, hash: String): IO[Option[Boolean]] = IO.blocking {
     if hashing.tryAcquire(5, java.util.concurrent.TimeUnit.SECONDS) then
-      try Some(Passwords.verify(password, hash))
+      try
+        Some(Shares.password(password).exists(Passwords.verify(_, hash)) ||
+          (password != password.trim && Passwords.verify(password, hash)))
       finally hashing.release()
     else None
   }
 
-  /** 有効なリンクと起点のノード（期限切れ・ごみ箱は 404）。 */
+  // 同時にアップロードできる本数（リンクごと・ノードごと）
+  private val uploading = new InFlight[UUID](4)
+
+  /** ZIP にまとめられる、選んだものの数。 */
+  private val MaxZipItems = 1000
+
+  /** パスワードを確かめる前に返す起点の ID（本当の ID は見せない）。 */
+  private val LockedRoot = new UUID(0L, 0L)
+
+  /** 有効なリンクと起点のノード（期限切れ・ごみ箱は 404。期限は DB の日付で判定する）。 */
   private def link(token: String): IO[Option[(ShareRow, Node)]] =
-    shares.byToken(token).flatMap {
-      case Some(sh) if !sh.expired(LocalDate.now()) => nodes.find(sh.nodeId).map(_.map(sh -> _))
-      case _ => IO.pure(None)
-    }
+    shares.byToken(token).flatMap(_.flatTraverse(sh => nodes.find(sh.nodeId).map(_.map(sh -> _))))
 
   /** パスワードを確かめたうえで、リンクの範囲にあるノード（id が None なら起点）。 */
   private def withLink(req: Request[IO],

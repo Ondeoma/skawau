@@ -25,9 +25,7 @@ final case class ShareRow(id: UUID,
                           passwordHash: Option[String],
                           expiresAt: Option[LocalDate],
                           label: Option[String],
-                          createdAt: Instant) {
-  def expired(today: LocalDate): Boolean = expiresAt.exists(_.isBefore(today))
-}
+                          createdAt: Instant)
 
 /** 共有（ユーザー・グループ・公開リンク）。 */
 final class ShareStore(xa: Transactor[IO]) extends TxStore(xa) {
@@ -63,8 +61,17 @@ final class ShareStore(xa: Transactor[IO]) extends TxStore(xa) {
   def find(id: UUID): IO[Option[ShareRow]] =
     tx((fr"select" ++ cols ++ fr"from share s where s.id = $id").query[ShareRow].option)
 
+  /** 有効な（期限の切れていない）公開リンクの共有。期限は DB の日付で判定する（ユーザーへの共有の判定と同じ時計にする）。 */
   def byToken(token: String): IO[Option[ShareRow]] =
-    tx((fr"select" ++ cols ++ fr"from share s where s.kind = 'link' and s.token = $token").query[ShareRow].option)
+    tx((fr"select" ++ cols ++ fr"from share s where s.kind = 'link' and s.token = $token and" ++ unexpired).query[
+      ShareRow
+    ].option)
+
+  /** 有効な（期限の切れていない）共有。 */
+  def findActive(id: UUID): IO[Option[ShareRow]] =
+    tx((fr"select" ++ cols ++ fr"from share s where s.id = $id and" ++ unexpired).query[ShareRow].option)
+
+  private val unexpired = fr"(s.expires_at is null or s.expires_at >= current_date)"
 
   def dto(id: UUID, base: String): IO[Option[ShareDto]] =
     tx((dtoSelect ++ fr"where s.id = $id").query[(
@@ -103,6 +110,8 @@ final class ShareStore(xa: Transactor[IO]) extends TxStore(xa) {
       .as(Right(id): Either[AppError, UUID])
       .recover {
         case e: java.sql.SQLException if e.getSQLState == "23505" => Left(AppError(ErrorCode.AlreadySharedWith))
+        // 相手（ユーザー・グループ）がいない（外部キーの違反）
+        case e: java.sql.SQLException if e.getSQLState == "23503" => Left(AppError(ErrorCode.ShareTargetNotFound))
       }
   }
 

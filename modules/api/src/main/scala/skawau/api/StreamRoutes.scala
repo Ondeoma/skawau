@@ -21,11 +21,10 @@ enum FeedItem {
 final class StreamRoutes(feed: EventFeed, val sessions: SessionAuth) extends RouteSupport {
 
   val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
-
-    /** 自分に関係するファイルの変更（change）と通知（notify）。届いたら画面が表示中の一覧を取り直す。 */
     case req @ GET -> Root / "api" / "stream" => getStream(req)
   }
 
+  /** 自分に関係するファイルの変更（change）と通知（notify）。届いたら画面が表示中の一覧を取り直す。 */
   private def getStream(req: Request[IO]): IO[Response[IO]] =
     authed(req) { s =>
       val events = feed.subscribe.collect {

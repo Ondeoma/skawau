@@ -34,6 +34,9 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
 
   private val base = publicUrl.stripSuffix("/")
 
+  /** read_file を同時に動かす数（ノードごと。50MB までをメモリに読み、Office 文書は展開するため）。 */
+  private val reading = new InFlight[Unit](4)
+
   /** read_file で返す文字数の上限（既定）。 */
   private val DefaultChars = 100000
 
@@ -212,14 +215,17 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
               else if n.hcursor.get[Long]("size").getOrElse(0L) > 50L * 1024 * 1024 then
                 IO.pure(Left("大きすぎるため読めません（50MB まで）"))
               else
-                call.bytes(path("api", "files", s(n, "id"), "content")).map(_.flatMap { b =>
-                  val text = if OfficeText.supports(ext) then OfficeText.extract(ext, b)
-                  else Right(new String(b, java.nio.charset.StandardCharsets.UTF_8))
-                  text.map(t =>
-                    s"# $name（版 ${n.hcursor.get[Int]("version").getOrElse(1)}）\n" +
-                      (if t.length > max then t.take(max) + s"\n…（${t.length}文字のうち先頭の $max 文字）" else t)
-                  )
-                })
+                // メモリに読んで展開するので、ノードごとに同時に ReadingLimit 本まで
+                reading.guard(())(IO.pure(Left("混み合っています。しばらくしてからやり直してください")))(
+                  call.bytes(path("api", "files", s(n, "id"), "content")).map(_.flatMap { b =>
+                    val text = if OfficeText.supports(ext) then OfficeText.extract(ext, b)
+                    else Right(new String(b, java.nio.charset.StandardCharsets.UTF_8))
+                    text.map(t =>
+                      s"# $name（版 ${n.hcursor.get[Int]("version").getOrElse(1)}）\n" +
+                        (if t.length > max then t.take(max) + s"\n…（${t.length}文字のうち先頭の $max 文字）" else t)
+                    )
+                  })
+                )
           }
         )
     },

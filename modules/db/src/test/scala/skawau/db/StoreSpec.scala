@@ -324,4 +324,55 @@ class StoreSpec extends CatsEffectSuite {
       )
     } yield ()
   }
+
+  withDb("公開リンクは期限が切れると引けない。存在しない相手への共有は ShareTargetNotFound") { e =>
+    for {
+      a <- user(e, "所有者")
+      root <- e.nodes.root(a.id)
+      dir <- ok(e.nodes.createFolder(root, "公開", actor(a)))
+      t1 = UUID.randomUUID().toString
+      t2 = UUID.randomUUID().toString
+      live <- ok(e.shares.create(dir.id, a.id, "link", None, None, "view", Some(t1), None, None, None))
+      old <- ok(e.shares.create(
+        dir.id,
+        a.id,
+        "link",
+        None,
+        None,
+        "view",
+        Some(t2),
+        None,
+        Some(java.time.LocalDate.now().minusDays(2)),
+        None
+      ))
+      _ <- e.shares.byToken(t1).map(r => assertEquals(r.map(_.id), Some(live)))
+      _ <- e.shares.byToken(t2).map(r => assertEquals(r, None))
+      _ <- e.shares.findActive(old).map(r => assertEquals(r, None))
+      _ <- e.shares.findActive(live).map(r => assertEquals(r.map(_.id), Some(live)))
+      missing <- e.shares.create(dir.id, a.id, "user", Some(UUID.randomUUID()), None, "view", None, None, None, None)
+      _ = assertEquals(missing.left.map(_.code), Left(ErrorCode.ShareTargetNotFound))
+    } yield ()
+  }
+
+  withDb("ごみ箱の起点（中に入れ子で捨てたものは除く）・まとめて取る・子孫") { e =>
+    for {
+      u <- user(e, "所有者")
+      root <- e.nodes.root(u.id)
+      dir <- ok(e.nodes.createFolder(root, "親", actor(u)))
+      sub <- ok(e.nodes.createFolder(dir, "子", actor(u)))
+      f <- ok(e.nodes.createFile(sub, "a.txt", blob(), actor(u)))
+      g <- ok(e.nodes.createFile(root, "b.txt", blob(), actor(u)))
+      _ <- e.nodes.subtree(dir).map(t => assertEquals(t.map(_._2), List("子", "子/a.txt")))
+      _ <- e.nodes.findMany(List(g.id, f.id, g.id, UUID.randomUUID())).map(ns =>
+        assertEquals(ns.map(_.id), List(g.id, f.id))
+      )
+      _ <- ok(e.nodes.trash(sub, actor(u)))
+      _ <- ok(e.nodes.trash(dir, actor(u)))
+      _ <- ok(e.nodes.trash(g, actor(u)))
+      roots <- e.nodes.trashRoots(u.id)
+      _ = assertEquals(roots.map(_.id).toSet, Set(dir.id, g.id))
+      _ <- roots.traverse_(e.nodes.purge(_, actor(u)))
+      _ <- e.nodes.trashList(u.id).map(l => assertEquals(l, Nil))
+    } yield ()
+  }
 }

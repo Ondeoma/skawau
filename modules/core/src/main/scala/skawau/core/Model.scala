@@ -91,7 +91,7 @@ final case class AuthSession(user: User,
   }
 }
 
-/** 操作した人（変更履歴に残す）。公開リンクからの操作は user が共有した人、via が "link"。 */
+/** 操作した人（変更履歴に残す）。公開リンクからの操作は user なし（None）・via が "link"。 */
 final case class Actor(userId: Option[UUID], via: String)
 
 object Actor {
