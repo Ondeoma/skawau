@@ -23,6 +23,16 @@ object Fmt {
     isoDate(dt)
   }
 
+  /** datetime-local の入力欄の値（端末の時刻で "yyyy-MM-ddTHH:mm"）. */
+  def localInput(t: Timestamp): String = {
+    val d = t.toDate
+    f"${isoDate(d)}T${d.getHours().toInt}%02d:${d.getMinutes().toInt}%02d"
+  }
+
+  /** datetime-local の入力欄の値を ISO 8601（UTC）にする（空・不正なら None）. */
+  def fromLocalInput(v: String): Option[String] =
+    Option(v.trim).filter(_.nonEmpty).map(x => new js.Date(x)).filterNot(_.getTime().isNaN).map(_.toISOString())
+
   /** 容量の表示（「1.2 GB / 10 GB」）. */
   def quota(q: QuotaDto): String = q.limit.fold(s"${bytes(q.used)} 使用中")(l => s"${bytes(q.used)} / ${bytes(l)}")
 

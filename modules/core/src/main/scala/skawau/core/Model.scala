@@ -114,7 +114,8 @@ final case class Node(id: UUID,
                       createdAt: Instant,
                       updatedAt: Instant,
                       modifiedBy: Option[UUID],
-                      deletedAt: Option[Instant]) {
+                      deletedAt: Option[Instant],
+                      expiresAt: Option[Instant] = None) {
   def isRoot: Boolean = parentId.isEmpty
 
   /** 自分と祖先（共有の判定に使う）。 */

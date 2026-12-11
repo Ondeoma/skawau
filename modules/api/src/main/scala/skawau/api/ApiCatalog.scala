@@ -15,13 +15,22 @@ object ApiCatalog {
     Endpoint("POST", "/api/files/{folderId}/new", "空のファイルを作る（docx・xlsx・pptx は最小の文書） {name}"),
     Endpoint(
       "PUT",
-      "/api/files/{folderId}/upload?name=&path=&conflict=rename|overwrite",
-      "アップロード（本文がそのまま中身。path は途中のフォルダ a/b）"
+      "/api/files/{folderId}/upload?name=&path=&conflict=rename|overwrite&expires=",
+      "アップロード（本文がそのまま中身。path は途中のフォルダ a/b。expires は有効期限: 2026-12-31T18:00:00+09:00 か 30m・12h・7d）"
     ),
     Endpoint("GET", "/api/files/{id}/content?download=1", "中身（フォルダは ZIP。Range に対応）"),
-    Endpoint("PUT", "/api/files/{id}/content?version=", "中身を置き換える（新しい版。version を渡すと競合を検出）"),
+    Endpoint(
+      "PUT",
+      "/api/files/{id}/content?version=&expires=",
+      "中身を置き換える（新しい版。version を渡すと競合を検出。expires で有効期限も変える）"
+    ),
     Endpoint("GET", "/api/files/zip?ids=a,b", "まとめて ZIP でダウンロード"),
     Endpoint("PATCH", "/api/files/{id}", "名前を変える {name}"),
+    Endpoint(
+      "PUT",
+      "/api/files/{id}/expiry",
+      "ファイルの有効期限 {expiresAt: 日時 か 30m・12h・7d、null で外す}（過ぎると自動でごみ箱へ移る）"
+    ),
     Endpoint("POST", "/api/files/transfer", "移動・コピー {ids, targetId, copy, conflict?: rename|overwrite}"),
     Endpoint("POST", "/api/files/delete", "ごみ箱へ移す {ids}"),
     Endpoint("PUT", "/api/files/{id}/favorite", "お気に入りに追加（DELETE で外す）"),
@@ -44,7 +53,7 @@ object ApiCatalog {
     Endpoint("DELETE", "/api/trash/{id}", "ごみ箱から完全に削除する"),
     Endpoint("DELETE", "/api/trash", "ごみ箱を空にする"),
     Endpoint("GET", "/api/sharees?q=", "共有の相手の候補（ユーザー・グループ）"),
-    Endpoint("GET", "/api/files/{id}/shares", "付いている共有（所有者）"),
+    Endpoint("GET", "/api/files/{id}/shares", "付いている共有（所有者）。公開リンクは url（画面）と downloadUrl（直接ダウンロード）"),
     Endpoint(
       "POST",
       "/api/files/{id}/shares",

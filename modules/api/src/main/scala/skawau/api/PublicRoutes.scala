@@ -41,6 +41,7 @@ final class PublicRoutes(files: FileService,
     case req @ PUT -> Root / "api" / "public" / token / "upload" => putPublicUpload(req, token)
     case req @ POST -> Root / "api" / "public" / token / "folders" => postPublicFolders(req, token)
     case req @ GET -> Root / "api" / "public" / token / "office" => getPublicOffice(req, token)
+    case req @ GET -> Root / "d" / token => getDirectDownload(req, token)
   }
 
   private def getPublic(req: Request[IO], token: String): IO[Response[IO]] =
@@ -130,6 +131,19 @@ final class PublicRoutes(files: FileService,
           val dl = boolParam(req, "download")
           nodes.event(n, actor, EventKind.LinkDownloaded).whenA(dl) *> Serve.node(req, files, n, dl, actor.via)
         }
+    }
+
+  /**
+   * 直接ダウンロードのリンク（`/d/{token}`）。開くとすぐダウンロードが始まる（フォルダは ZIP）。
+   * パスワードつきのリンクと、ダウンロードできないリンク（アップロードだけ）は、公開リンクの画面へ送る。
+   */
+  private def getDirectDownload(req: Request[IO], token: String): IO[Response[IO]] =
+    link(token).flatMap {
+      case None => err(ErrorCode.LinkNotFoundOrExpired)
+      case Some((sh, _)) if sh.passwordHash.isDefined || !grant(sh).canRead =>
+        SeeOther(headers.Location(Uri(path = Uri.Path.unsafeFromString(s"/s/$token"))))
+      case Some((_, n)) if n.isDir => Serve.zip(files, List(n), n.name, actor.via)
+      case Some((_, n)) => nodes.event(n, actor, EventKind.LinkDownloaded) *> Serve.node(req, files, n, true, actor.via)
     }
 
   private def getPublicZip(req: Request[IO], token: String): IO[Response[IO]] =

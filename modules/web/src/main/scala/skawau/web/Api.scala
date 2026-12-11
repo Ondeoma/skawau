@@ -127,6 +127,8 @@ object Api extends sbirds.web.ApiBase {
   def newFile(parent: UUID, name: String): Future[NodeDto] =
     post[NodeDto](s"/api/files/$parent/new", NameReq(name).asJson)
   def rename(id: UUID, name: String): Future[NodeDto] = patch[NodeDto](s"/api/files/$id", NameReq(name).asJson)
+  def setExpiry(id: UUID, at: Option[String]): Future[NodeDto] =
+    put[NodeDto](s"/api/files/$id/expiry", ExpiryReq(at).asJson)
   def transfer(ids: List[UUID], target: UUID, copy: Boolean, conflict: Option[String]): Future[BatchResultDto] =
     post[BatchResultDto]("/api/files/transfer", MoveReq(ids, target, copy, conflict).asJson)
   def trash(ids: List[UUID]): Future[BatchResultDto] = post[BatchResultDto]("/api/files/delete", IdsReq(ids).asJson)

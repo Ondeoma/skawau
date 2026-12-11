@@ -71,6 +71,11 @@ def permOptions(sh: ShareDto): List[(String, String)] =
   List(Perm.View -> "閲覧のみ", Perm.Edit -> "編集可") ++
     (if (sh.kind == ShareKind.Link && node.exists(_.isDir)) List(Perm.Upload -> "アップロードのみ") else Nil)
 
+/** 直接ダウンロードのリンクの注意（パスワードつきは画面でパスワードを入れてから）. */
+def directNote(sh: ShareDto): String =
+  if (sh.downloadUrl.isDefined && sh.hasPassword) "パスワードつきのため、直接ダウンロードのリンクを開くと、パスワードの入力の画面になります。"
+  else ""
+
 def chip(cur: String, v: String): String = if (cur == v) "chip active" else "chip"
 def title = Store.shareFor.mapC(_.map(n => s"「${n.name}」を共有").getOrElse(""))
 def who(sh: ShareDto): String = sh.user.map(_.name).orElse(sh.group.map(g => s"${g.name}（グループ・${g.members}人）")).getOrElse("")
@@ -111,13 +116,19 @@ def newPermChip(s: State, v: String) = Ui.active(s.perm, v, "chip")
       </div>
     </div>
     <h3>公開リンク</h3>
-    <p class="muted small">リンクを知っている人は、ログインしなくても開けます。パスワードと期限を付けられます。</p>
+    <p class="muted small">リンクを知っている人は、ログインしなくても開けます。パスワードと期限を付けられます。「直接ダウンロード」のリンクは、開くとすぐにダウンロードが始まります（フォルダは ZIP）。</p>
     <div v-for="sh in links(s)" :key="sh.id" class="link">
       <div class="row">
         <input type="text" class="grow url" :value='sh.url.getOrElse("")' readonly @focus="Dom.selectAll(event)">
         <button class="small" @click='Dom.copy(sh.url.getOrElse(""), "リンクをコピーしました")'>コピー</button>
         <button class="ghost small danger" title="削除" @click="remove(s, sh)">✕</button>
       </div>
+      <div v-if="sh.downloadUrl.isDefined" class="row direct">
+        <span class="muted small nowrap">直接ダウンロード</span>
+        <input type="text" class="grow url" :value='sh.downloadUrl.getOrElse("")' readonly @focus="Dom.selectAll(event)">
+        <button class="small" @click='Dom.copy(sh.downloadUrl.getOrElse(""), "直接ダウンロードのリンクをコピーしました")'>コピー</button>
+      </div>
+      <p v-if="directNote(sh).nonEmpty" class="muted small">{{ directNote(sh) }}</p>
       <div class="row small opts">
         <span class="chips">
           <button v-for="o in permOptions(sh)" :class="chip(sh.permission, o._1)" @click="update(s, sh, UpdateShareReq(Some(o._1), None, None, None))">{{ o._2 }}</button>
@@ -141,5 +152,6 @@ h3 { margin-top: 1.2rem; }
 .link { border: 1px solid var(--line); border-radius: 9px; padding: .6rem; margin-bottom: .6rem; }
 .url { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .8rem; }
 .opts { margin-top: .4rem; }
+.direct { margin-top: .35rem; }
 .chips .chip { font-size: .78rem; padding: .15rem .6rem; }
 </style>

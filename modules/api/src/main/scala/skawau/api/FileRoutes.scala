@@ -35,6 +35,7 @@ final class FileRoutes(files: FileService,
     case req @ PUT -> Root / "api" / "files" / UuidVar(id) / "content" => putFileContent(req, id)
     case req @ GET -> Root / "api" / "files" / "zip" => getFilesZip(req)
     case req @ PATCH -> Root / "api" / "files" / UuidVar(id) => patchFile(req, id)
+    case req @ PUT -> Root / "api" / "files" / UuidVar(id) / "expiry" => putFileExpiry(req, id)
     case req @ POST -> Root / "api" / "files" / "transfer" => postFilesTransfer(req)
     case req @ POST -> Root / "api" / "files" / "delete" => postFilesDelete(req)
     case req @ PUT -> Root / "api" / "files" / UuidVar(id) / "favorite" => putFileFavorite(req, id)
@@ -94,10 +95,12 @@ final class FileRoutes(files: FileService,
           val rel = param(req, "path").map(Names.segments).getOrElse(Nil)
           // 本文を受け取る前に権限を確かめる（書けないフォルダへ大きな本文を送りつけて、ディスクを使わせないように）
           val conflict = OnConflict.parse(param(req, "conflict"))
-          respond(files.folder(v(s), id, Access.Edit))((dir, _) =>
-            nodeResult(s)(files.receiveUpload(req, dir, rel, name, conflict)(tmp =>
-              files.upload(Actor.of(s), v(s), id, rel, name, tmp, conflict)
-            ))
+          respond(files.parseExpiry(param(req, "expires")))(at =>
+            respond(files.folder(v(s), id, Access.Edit))((dir, _) =>
+              nodeResult(s)(files.withExpiry(at)(files.receiveUpload(req, dir, rel, name, conflict)(tmp =>
+                files.upload(Actor.of(s), v(s), id, rel, name, tmp, conflict)
+              )))
+            )
           )
       }
     }
@@ -112,10 +115,12 @@ final class FileRoutes(files: FileService,
 
   private def putFileContent(req: Request[IO], id: UUID): IO[Response[IO]] =
     authed(req)(s =>
-      respond(files.node(v(s), id, Access.Edit))((n, _) =>
-        nodeResult(s)(files.receiveFor(req, n.ownerId, credit = n.size)(tmp =>
-          files.writeTo(Actor.of(s), n, tmp, EventKind.Updated, param(req, "version").flatMap(_.toIntOption))
-        ))
+      respond(files.parseExpiry(param(req, "expires")))(at =>
+        respond(files.node(v(s), id, Access.Edit))((n, _) =>
+          nodeResult(s)(files.withExpiry(at)(files.receiveFor(req, n.ownerId, credit = n.size)(tmp =>
+            files.writeTo(Actor.of(s), n, tmp, EventKind.Updated, param(req, "version").flatMap(_.toIntOption))
+          )))
+        )
       )
     )
 
@@ -132,6 +137,13 @@ final class FileRoutes(files: FileService,
 
   private def patchFile(req: Request[IO], id: UUID): IO[Response[IO]] =
     authed(req)(s => body[NameReq](req)(r => nodeResult(s)(files.rename(Actor.of(s), v(s), id, r.name))))
+
+  private def putFileExpiry(req: Request[IO], id: UUID): IO[Response[IO]] =
+    authed(req)(s =>
+      body[ExpiryReq](req)(r =>
+        respond(files.parseExpiry(r.expiresAt))(at => nodeResult(s)(files.setExpiry(v(s), id, at)))
+      )
+    )
 
   private def postFilesTransfer(req: Request[IO]): IO[Response[IO]] =
     authed(req)(s =>

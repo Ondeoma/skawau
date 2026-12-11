@@ -14,6 +14,7 @@ import skawau.shared.*
 import sbirds.storage.{BlobMeta, BlobStore}
 
 import java.security.MessageDigest
+import java.time.Instant
 import java.util.UUID
 import java.util.zip.{ZipEntry, ZipOutputStream}
 
@@ -226,6 +227,27 @@ final class FileService(nodes: NodeStore, users: UserStore, blobs: Option[BlobSt
         else nodes.replaceContent(n, info, actor, cfg.versionsKept, kind, expectedVersion)
       }
     } yield r).value)
+
+  /** 有効期限の指定を読む（None・空は「付けない」）。 */
+  def parseExpiry(raw: Option[String]): Res[Option[Instant]] =
+    raw.map(_.trim).filter(_.nonEmpty) match {
+      case None => IO.pure(Right(None))
+      case Some(x) => IO.realTimeInstant.map(now =>
+          Expiry.parse(x, now).bimap(m => AppError(ErrorCode.ExpiryInvalid, m), Some(_))
+        )
+    }
+
+  /** ファイルの有効期限を設定する（None で外す）。編集の権限が要る。 */
+  def setExpiry(v: Viewer, id: UUID, at: Option[Instant]): Res[Node] =
+    (for {
+      n <- R(node(v, id, Access.Edit)).map(_._1)
+      _ <- check(!n.isDir, AppError(ErrorCode.ExpiryForFolder))
+      r <- lift(nodes.setExpiry(n, at))
+    } yield r).value
+
+  /** 置いたファイルに有効期限を付ける（at が None なら、そのまま。上書きでは前の期限を残す）。 */
+  def withExpiry(at: Option[Instant])(r: Res[Node]): Res[Node] =
+    at.fold(r)(t => r.flatMap(_.traverse(n => if n.isDir then IO.pure(n) else nodes.setExpiry(n, Some(t)))))
 
   /** 空のファイル（Office は最小の文書）を作る。 */
   def createEmpty(actor: Actor, v: Viewer, folderId: UUID, name0: String): Res[Node] = {

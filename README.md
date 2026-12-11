@@ -16,7 +16,10 @@ ONLYOFFICE と連携して、Word・Excel・PowerPoint の文書をブラウザ�
 - **共有**: ユーザー・グループ（IdP のグループ）へ、閲覧のみ・編集可で共有。期限を付けられる。共有されたものは「共有されたもの」に出る。
   IdP が sruru なら、まだ一度もログインしていない人にも先に共有できる（共有の相手を探すと sruru の利用者も候補に出る）
 - **公開リンク**: ログインなしで開けるリンク。閲覧のみ・編集可（アップロード・Office の編集）・アップロードのみ（フォルダ。ほかのファイルは見せない）、
-  パスワード、期限、名前（メモ）
+  パスワード、期限、名前（メモ）。画面を開くリンク（`/s/{token}`）のほかに、開くとすぐダウンロードが始まるリンク（`/d/{token}`。フォルダは ZIP）も出す。
+  パスワードつきのリンクとアップロードのみのリンクでは、`/d/` を開くと画面（`/s/`）へ移る
+- **有効期限**: ファイルに有効期限を付けられる（画面の詳細、`PUT /api/files/{id}/expiry`、アップロードの `expires=`）。
+  過ぎたものは 1 分ごとの定期処理がごみ箱へ移す（ごみ箱からは `TRASH_DAYS` の間、元に戻せる。戻したものには期限は残らない）
 - **お気に入り・最近・検索**: 名前の検索は日本語の部分一致（PGroonga。ひらがな・カタカナ、全角・半角の違いを吸収）
 - **アクティビティ・通知**: 自分のファイルと共有されたものの中の変更の履歴（誰が・いつ・何を、WebDAV・ONLYOFFICE・公開リンクの経路つき）、
   共有されたとき・リンクからアップロードされたときの通知
@@ -130,11 +133,13 @@ rclone copy ./資料 :webdav:資料 --webdav-url https://skawau.example.com/dav/
 
 - **REST API**: `Authorization: Bearer <キー>` で、画面と同じ API（`/api/...`）を呼べます。一覧は `GET /api/endpoints`。
   アップロードは `PUT /api/files/{フォルダID}/upload?name=…`（本文がそのまま中身）、パスでの参照は `GET /api/files/resolve?path=/資料/2026`。
+  アップロードに `expires=7d`（`30m`・`12h`・`7d` か、`2026-12-31T18:00:00+09:00` のような日時）を付けると、置いたファイルに有効期限が付きます。
   変更履歴には経路（api・mcp・dav など）が残ります。
 
 ```bash
 curl -H "Authorization: Bearer skawau_xxxx" https://skawau.example.com/api/files/root
 curl -H "Authorization: Bearer skawau_xxxx" -T 報告書.pdf "https://skawau.example.com/api/files/<フォルダID>/upload?name=報告書.pdf&conflict=overwrite"
+curl -H "Authorization: Bearer skawau_xxxx" -T 一時資料.zip "https://skawau.example.com/api/files/<フォルダID>/upload?name=一時資料.zip&expires=7d"
 ```
 
 - **MCP**: `POST /mcp`（Streamable HTTP、JSON 応答）に APIキー（Bearer）で接続します。個人設定の「API・MCP」に接続のコマンドが出ます。例（Claude Code）:

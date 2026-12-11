@@ -127,4 +127,22 @@ class CoreSpec extends munit.FunSuite {
       """<?xml version="1.0"?><!DOCTYPE d [<!ENTITY x SYSTEM "file:///etc/passwd">]><d>&x;</d>""")
     assert(OfficeText.extract("docx", evil).isLeft)
   }
+
+  test("有効期限の指定（日時・今からの長さ）") {
+    val now = java.time.Instant.parse("2026-12-11T00:00:00Z")
+    assertEquals(Expiry.parse("30m", now), Right(now.plusSeconds(1800)))
+    assertEquals(Expiry.parse("12h", now), Right(now.plusSeconds(12 * 3600)))
+    assertEquals(Expiry.parse(" 7D ", now), Right(now.plusSeconds(7 * 86400)))
+    assertEquals(Expiry.parse("2026-12-31T18:00:00+09:00", now), Right(java.time.Instant.parse("2026-12-31T09:00:00Z")))
+    assertEquals(Expiry.parse("2026-12-31T09:00:00Z", now), Right(java.time.Instant.parse("2026-12-31T09:00:00Z")))
+    // 時差のない日時・日付だけ・単位のない数は受け付けない（どの時刻か曖昧なため）
+    assert(Expiry.parse("2026-12-31T18:00:00", now).isLeft)
+    assert(Expiry.parse("2026-12-31", now).isLeft)
+    assert(Expiry.parse("7", now).isLeft)
+    // 過去・今・10年より先は受け付けない
+    assert(Expiry.parse("2026-12-10T00:00:00Z", now).isLeft)
+    assert(Expiry.parse("0m", now).isLeft)
+    assert(Expiry.parse("3651d", now).isLeft)
+  }
+
 }

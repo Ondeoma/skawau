@@ -12,7 +12,7 @@ export default defineConfig({
     // README の手順・OAuth の連携の説明と同じポート（ほかのサービスの画面の開発サーバーと重ならないように固定する）
     port: 5176,
     strictPort: true,
-    proxy: { '/api': backend, '/auth': backend, '/dav': backend, '/onlyoffice': backend, '/oauth': backend, '/mcp': backend },
+    proxy: { '/api': backend, '/auth': backend, '/dav': backend, '/onlyoffice': backend, '/oauth': backend, '/mcp': backend, '/d/': backend },
   },
   build: { chunkSizeWarningLimit: 2000 },
 })

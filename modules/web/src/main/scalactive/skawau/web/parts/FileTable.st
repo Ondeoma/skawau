@@ -102,6 +102,7 @@ def drag(props: Props): String = if (props.draggable) "true" else "false"
 def sizeOf(n: NodeDto): String = if (n.isDir) "" else Fmt.bytes(n.size)
 def thumbOf(props: Props, n: NodeDto): String = props.thumb(n).getOrElse("")
 def hasThumb(props: Props, n: NodeDto): Boolean = props.thumb(n).isDefined
+def expiryTitle(n: NodeDto): String = n.expiresAt.fold("")(t => s"有効期限 ${Fmt.dateTime(t)}（過ぎるとごみ箱へ）")
 def ownerNote(n: NodeDto): String = if (Store.myId.contains(n.owner.id)) "" else n.owner.name
 </script>
 
@@ -132,6 +133,7 @@ def ownerNote(n: NodeDto): String = if (Store.myId.contains(n.owner.id)) "" else
                   <span v-if="r.node.favorite" class="tag" title="お気に入り">⭐</span>
                   <span v-if="r.node.shared" class="tag" title="共有中">👥</span>
                   <span v-if="r.node.hasLink" class="tag" title="公開リンクあり">🔗</span>
+                  <span v-if="r.node.expiresAt.isDefined" class="tag" :title="expiryTitle(r.node)">⏳</span>
                   <span v-if="ownerNote(r.node).nonEmpty" class="tag" title="所有者">{{ ownerNote(r.node) }}</span>
                 </span>
               </div>

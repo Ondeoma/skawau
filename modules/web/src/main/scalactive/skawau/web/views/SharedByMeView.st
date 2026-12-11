@@ -40,6 +40,7 @@ def expiry(sh: ShareDto): String = sh.expiresAt.fold("")(d => s"〜$d")
             <td class="small muted hide-sp">{{ expiry(x.share) }}</td>
             <td class="nowrap">
               <button v-if="x.share.url.isDefined" class="small" @click='Dom.copy(x.share.url.getOrElse(""), "リンクをコピーしました")'>コピー</button>
+              <button v-if="x.share.downloadUrl.isDefined" class="small" title="開くとすぐダウンロードが始まるリンク" @click='Dom.copy(x.share.downloadUrl.getOrElse(""), "直接ダウンロードのリンクをコピーしました")'>直接DLをコピー</button>
               <button class="small" @click="Store.shareFor := Some(x.node)">設定…</button>
             </td>
           </tr>

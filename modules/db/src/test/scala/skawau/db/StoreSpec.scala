@@ -375,4 +375,34 @@ class StoreSpec extends CatsEffectSuite {
       _ <- e.nodes.trashList(u.id).map(l => assertEquals(l, Nil))
     } yield ()
   }
+
+  withDb("有効期限を過ぎたファイルはごみ箱へ移り、期限は外れる（延ばしたものは移らない）") { e =>
+    for {
+      u <- user(e, "期限")
+      root <- e.nodes.root(u.id)
+      dir <- ok(e.nodes.createFolder(root, s"期限-${UUID.randomUUID()}", actor(u)))
+      old <- ok(e.nodes.createFile(dir, "old.txt", blob(), actor(u)))
+      keep <- ok(e.nodes.createFile(dir, "keep.txt", blob(), actor(u)))
+      past = java.time.Instant.now().minusSeconds(60)
+      future = java.time.Instant.now().plusSeconds(3600)
+      o2 <- e.nodes.setExpiry(old, Some(past))
+      _ = assertEquals(o2.expiresAt.map(_.getEpochSecond), Some(past.getEpochSecond))
+      _ <- e.nodes.setExpiry(keep, Some(future))
+      expired <- e.nodes.expiredFiles(10000).map(_.map(_.id).toSet)
+      _ = assert(expired.contains(old.id))
+      _ = assert(!expired.contains(keep.id))
+      // 期限を延ばしてから expire が呼ばれても移さない
+      _ <- e.nodes.setExpiry(keep, Some(past))
+      _ <- e.nodes.setExpiry(keep, Some(future))
+      _ <- e.nodes.expire(keep)
+      _ <- e.nodes.expire(old)
+      alive <- e.nodes.children(Viewer(u.id, Nil), dir.id).map(_.map(_.name))
+      _ = assertEquals(alive, List("keep.txt"))
+      trashed <- e.nodes.trashed(u.id, old.id)
+      _ = assertEquals(trashed.flatMap(_.expiresAt), None)
+      after <- e.nodes.expiredFiles(10000).map(_.map(_.id).toSet)
+      _ = assert(!after.contains(old.id))
+    } yield ()
+  }
+
 }

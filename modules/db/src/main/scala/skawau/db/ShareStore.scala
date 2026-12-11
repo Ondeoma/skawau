@@ -50,6 +50,7 @@ final class ShareStore(xa: Transactor[IO]) extends TxStore(xa) {
       s.permission,
       s.token,
       s.token.map(t => s"$base/s/$t"),
+      s.token.filter(_ => s.permission != Perm.Upload).map(t => s"$base/d/$t"),
       s.passwordHash.isDefined,
       s.expiresAt.map(_.toString),
       s.label,

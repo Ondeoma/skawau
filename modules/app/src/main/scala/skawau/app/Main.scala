@@ -78,6 +78,7 @@ object Main extends IOApp.Simple {
           feed.loop,
           blobLoop(nodes, blobs),
           trashLoop(nodes, lock, cfg),
+          expiryLoop(nodes, lock),
           purgeLoop(users, activity, counter, lock)
         )
         _ <- loops.traverse_(_.background)
@@ -132,7 +133,9 @@ object Main extends IOApp.Simple {
         app = SecurityHeaders(headerPolicy)(cfg.staticDir.fold(all)(d =>
           all <+> Spa.routes(
             d,
-            Spa.startsWith("api", "auth", "dav", "onlyoffice", "oauth", "mcp", "healthz"),
+            r =>
+              Spa.startsWith("api", "auth", "dav", "onlyoffice", "oauth", "mcp", "healthz")(r) ||
+                Spa.firstSegment("d")(r),
             finish = (_, r) =>
               pageCsp.filter(_ => r.contentType.exists(_.mediaType == MediaType.text.html)).fold(r)(c =>
                 r.putHeaders("Content-Security-Policy" -> c)
@@ -214,6 +217,12 @@ object Main extends IOApp.Simple {
       )))
     ))
 
+  /** 有効期限を過ぎたファイルをごみ箱へ移す。 */
+  private def expiryLoop(nodes: NodeStore, lock: JobLock): IO[Unit] =
+    Periodic.run(1.minute, 1.minute, ErrorCode.FileExpiryFailed)(lock.exclusive("file-expiry", 5.minutes)(
+      Telemetry.span("file.expiry")(nodes.expiredFiles(500).flatMap(_.traverse_(nodes.expire)))
+    ))
+
   private def purgeLoop(users: UserStore, activity: ActivityStore, counter: SharedCounter, lock: JobLock): IO[Unit] =
     Periodic.run(10.minutes, 1.hour, ErrorCode.PurgeFailed)(lock.exclusive("purge", 50.minutes)(
       Telemetry.span("purge")(
@@ -225,13 +234,18 @@ object Main extends IOApp.Simple {
    * IP ごとの回数の制限（1分あたり。ノードのメモリで数え、RATE_LIMIT_NODES で 1 台あたりの上限を割る。0 なら制限しない）。数え方は全サービス共通（sbirds.http.RateLimit.standard）:
    * ログイン（/auth/…）と OAuth の認可の画面（/oauth/authorize）を RATE_LIMIT_AUTH（既定 20）、
    * OAuth のトークンの発行・失効（/oauth/token・/oauth/revoke）と公開の API（/api/public/…）を RATE_LIMIT_PUBLIC（既定 120）で数える。
+   * 直接ダウンロードのリンク（/d/…）も RATE_LIMIT_PUBLIC で数える。
    * 公開リンクへのアップロードは 1 ファイルにつき 1 要求（フォルダごと送ると 1 分に 120 件を超える）なので、別の枠
    * （RATE_LIMIT_PUBLIC_UPLOAD. 既定 600）で数える。
    */
   private def rateLimited(routes: HttpRoutes[IO], cfg: RateLimitConfig, uploadsPerMinute: Int): HttpRoutes[IO] =
     RateLimit.standard(routes, cfg, ErrorCode.TooManyRequests)(b => {
       val uploads = b.counter(uploadsPerMinute)
-      { case RateLimit.Path("api" :: "public" :: _ :: "upload" :: Nil) => uploads }
+      {
+        case RateLimit.Path("api" :: "public" :: _ :: "upload" :: Nil) => uploads
+        // 直接ダウンロードのリンク（/d/{token}）は公開の API と同じ枠
+        case RateLimit.Path("d" :: _ :: Nil) => b.public
+      }
     })
 
   private val BaseCsp = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'"

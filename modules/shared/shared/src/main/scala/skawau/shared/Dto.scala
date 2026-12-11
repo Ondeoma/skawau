@@ -113,7 +113,7 @@ final case class ClientConfigDto(devLogin: Boolean,
 
 /**
  * ファイルまたはフォルダ. perm は見ている人の権限、shared はほかの人と共有しているか（所有者に見せる）、
- * hasLink は公開リンクがあるか.
+ * hasLink は公開リンクがあるか、expiresAt はファイルの有効期限（過ぎると自動でごみ箱へ移る）.
  */
 final case class NodeDto(id: UUID,
                          parentId: Option[UUID],
@@ -130,7 +130,8 @@ final case class NodeDto(id: UUID,
                          perm: String,
                          favorite: Boolean,
                          shared: Boolean,
-                         hasLink: Boolean)
+                         hasLink: Boolean,
+                         expiresAt: Option[Timestamp] = None)
   derives Encoder.AsObject, Decoder
 
 /** パンくずリストの1つ. */
@@ -144,6 +145,11 @@ final case class FolderDto(folder: NodeDto, path: List[Crumb], items: List[NodeD
 final case class NodeHitDto(node: NodeDto, path: String) derives Encoder.AsObject, Decoder
 
 final case class NameReq(name: String) derives Encoder.AsObject, Decoder
+
+/**
+ * 有効期限の設定. expiresAt は日時（ISO 8601。時差を付ける）か、今からの長さ（30m・12h・7d）. null・省略で外す.
+ */
+final case class ExpiryReq(expiresAt: Option[String]) derives Encoder.AsObject, Decoder
 
 /** 移動・コピー. conflict は同じ名前があるとき: rename（「名前 (2)」にする）/ overwrite（上書き）/ 未指定はエラー. */
 final case class MoveReq(ids: List[UUID], targetId: UUID, copy: Boolean, conflict: Option[String])
@@ -172,7 +178,10 @@ final case class TrashItemDto(id: UUID,
 
 // ---------------------------------------------------------------- 共有
 
-/** 共有. kind が link のときは token と url（公開リンク）. expiresAt は "yyyy-MM-dd". */
+/**
+ * 共有. kind が link のときは token と url（公開リンクの画面）. downloadUrl は開くとすぐダウンロードが始まるリンク
+ * （閲覧できるリンクだけ。パスワードつきなら画面でパスワードを入れてから）. expiresAt は "yyyy-MM-dd".
+ */
 final case class ShareDto(id: UUID,
                           nodeId: UUID,
                           kind: String,
@@ -181,6 +190,7 @@ final case class ShareDto(id: UUID,
                           permission: String,
                           token: Option[String],
                           url: Option[String],
+                          downloadUrl: Option[String],
                           hasPassword: Boolean,
                           expiresAt: Option[String],
                           label: Option[String],

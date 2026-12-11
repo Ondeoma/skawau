@@ -72,6 +72,9 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
 
   private val fileArg = "ファイル・フォルダの ID、または自分のルートからのパス（/資料/2026/報告.docx）"
 
+  private val ExpiresHelp =
+    "有効期限（過ぎると自動でごみ箱へ移る）。2026-12-31T18:00:00+09:00 のような日時か、30m・12h・7d のような今からの長さ"
+
   private def opt(a: ACursor, k: String): Option[String] = a.get[String](k).toOption.map(_.trim).filter(_.nonEmpty)
 
   /** ID またはパスを、ノードの情報（NodeHitDto の JSON: node・path）にする。 */
@@ -238,7 +241,8 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
         "folder" -> str("置くフォルダ（" + fileArg + "）"),
         "name" -> str("ファイル名（memo.md など）"),
         "content" -> str("中身（UTF-8 のテキスト）"),
-        "overwrite" -> bool("同じ名前があれば置き換える（既定 false: エラー）")
+        "overwrite" -> bool("同じ名前があれば置き換える（既定 false: エラー）"),
+        "expires" -> str(ExpiresHelp)
       ),
       readOnly = false
     ) {
@@ -251,14 +255,34 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
           (folder, name, content) =>
             onFile(call, folder) { id =>
               val uri = path("api", "files", id, "upload").withQueryParam("name", name)
+              val u1 = opt(a, "expires").fold(uri)(uri.withQueryParam("expires", _))
               val u2 = if a.get[Boolean]("overwrite").getOrElse(false) then
-                uri.withQueryParam("conflict", "overwrite")
-              else uri
+                u1.withQueryParam("conflict", "overwrite")
+              else u1
               call.putText(u2, content).map(_.map(n =>
                 s"「${s(n, "name")}」を保存しました（版 ${n.hcursor.get[Int]("version").getOrElse(1)}） id=${s(n, "id")} ${urlOf(n)}"
               ))
             }
         }
+    },
+
+    Tool(
+      "set_file_expiry",
+      "ファイルの有効期限を設定する（過ぎると自動でごみ箱へ移る）。expires を省くと期限を外す。",
+      schema(List("file"), "file" -> str(fileArg), "expires" -> str(ExpiresHelp)),
+      readOnly = false
+    ) {
+      (call, a) =>
+        need(a, "file").withArgs(f =>
+          onFile(call, f) { id =>
+            call(Method.PUT, path("api", "files", id, "expiry"), Some(ExpiryReq(opt(a, "expires")).asJson)).map(_.map(
+              n =>
+                n.hcursor.get[String]("expiresAt").toOption.fold(s"「${s(n, "name")}」の有効期限を外しました")(t =>
+                  s"「${s(n, "name")}」の有効期限を $t にしました"
+                )
+            ))
+          }
+        )
     },
 
     Tool(
@@ -442,7 +466,9 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
               call(Method.POST, path("api", "files", id, "shares"), Some(req.asJson.dropNullValues)).map(_.map(sh =>
                 s"公開リンクを作りました（${Perm.label(s(sh, "permission"))}${
                     if sh.hcursor.get[Boolean]("hasPassword").getOrElse(false) then "、パスワードあり" else ""
-                  }）: ${s(sh, "url")}"
+                  }）: ${s(sh, "url")}${
+                    sh.hcursor.get[String]("downloadUrl").toOption.fold("")(d => s"\n直接ダウンロードのリンク: $d")
+                  }"
               ))
             }
           }

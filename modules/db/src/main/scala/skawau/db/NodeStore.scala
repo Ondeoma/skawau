@@ -48,7 +48,8 @@ final class NodeStore(xa: Transactor[IO]) extends TxStore(xa) {
     "created_at",
     "updated_at",
     "modified_by",
-    "deleted_at"
+    "deleted_at",
+    "expires_at"
   )
 
   /** select 用（別名 n）。 */
@@ -97,7 +98,8 @@ final class NodeStore(xa: Transactor[IO]) extends TxStore(xa) {
       perm.getOrElse(Perm.View),
       fav,
       shared,
-      link
+      link,
+      n.expiresAt
     )
   }
 
@@ -597,15 +599,45 @@ final class NodeStore(xa: Transactor[IO]) extends TxStore(xa) {
   def trash(node: Node, actor: Actor): IO[Either[AppError, Unit]] =
     if node.isRoot then IO.pure(Left(AppError(ErrorCode.RootNotDeletable)))
     else
-      tx(
-        for {
-          p <- pathC(node)
-          _ <-
-            sql"""update node set deleted_at = now(), deleted_by = ${actor.userId}, trash_path = $p where id = ${node.id}""".update.run
-          _ <- node.parentId.traverse_(touchParent)
-          _ <- Events.insert(node, actor, EventKind.Trashed, p)
-        } yield Right(())
-      ).flatTap(_ => sbirds.observe.Metrics.count("skawau.trash.moved", "via" -> actor.via))
+      tx(trashC(node, actor, Fragment.empty)).flatTap(_ =>
+        sbirds.observe.Metrics.count("skawau.trash.moved", "via" -> actor.via)
+      )
+
+  private def trashC(node: Node, actor: Actor, extra: Fragment): ConnectionIO[Either[AppError, Unit]] =
+    for {
+      p <- pathC(node)
+      _ <-
+      (fr"update node set deleted_at = now(), deleted_by = ${actor.userId}, trash_path = $p" ++ extra ++
+        fr"where id = ${node.id}").update.run
+      _ <- node.parentId.traverse_(touchParent)
+      _ <- Events.insert(node, actor, EventKind.Trashed, p)
+    } yield Right(())
+
+  // ---------------------------------------------------------------- 有効期限
+
+  /** ファイルの有効期限を設定する（None で外す）。 */
+  def setExpiry(node: Node, at: Option[Instant]): IO[Node] =
+    tx((fr"update node n set expires_at = $at where n.id = ${node.id}" ++ returning).query[Node].unique)
+
+  /** 有効期限を過ぎた、生きているファイル（古い順）。 */
+  def expiredFiles(limit: Int): IO[List[Node]] =
+    tx((fr"select" ++ cols ++ fr"from node n where n.expires_at <= now() and not n.is_dir and" ++ alive ++
+      fr"order by n.expires_at limit $limit").query[Node].to[List])
+
+  /**
+   * 有効期限を過ぎたファイルをごみ箱へ移す（期限は外す。ごみ箱から戻したものがすぐまた移らないように）。
+   * 間に期限が延ばされていたら何もしない。
+   */
+  def expire(node: Node): IO[Unit] = {
+    val actor = Actor(None, "system")
+    tx(
+      sql"select expires_at <= now() and deleted_at is null from node where id = ${node.id} for update"
+        .query[Boolean].option.flatMap {
+          case Some(true) => trashC(node, actor, fr", expires_at = null").void
+          case _ => ().pure[ConnectionIO]
+        }
+    ).flatTap(_ => sbirds.observe.Metrics.count("skawau.files.expired"))
+  }
 
   def trashList(ownerId: UUID): IO[List[TrashItemDto]] = tx(
     sql"""select n.id, n.name, n.is_dir,
