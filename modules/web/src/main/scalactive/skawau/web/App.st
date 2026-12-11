@@ -131,6 +131,7 @@ def sideClass = Store.sideOpen.mapC(o => if (o) "side open" else "side")
   </div>
   <RouterComponent v-if="bare" :routes="routes" />
   <ShareDialog v-if="Store.shareFor.mapC(_.isDefined)" />
+  <ExpiryDialog v-if="Store.expiryFor.mapC(_.isDefined)" />
   <MoveDialog v-if="Store.moveReq.mapC(_.isDefined)" />
   <Preview v-if="Store.preview.mapC(_.isDefined)" />
   <UploadPanel />

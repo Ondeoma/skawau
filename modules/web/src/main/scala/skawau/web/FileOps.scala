@@ -87,6 +87,7 @@ object FileOps {
       Some(MenuItem("リンクをコピー", () => copyLink(n))),
       details.map(f => MenuItem(if (n.isDir) "詳細・履歴" else "詳細・版・履歴", () => f(n))),
       Option.when(edit)(MenuItem("名前を変更", () => rename(n), sep = true)),
+      Option.when(edit && !n.isDir)(MenuItem("有効期限…", () => Store.expiryFor := Some(n))),
       Option.when(edit)(MenuItem("移動…", () => Store.moveReq := Some(MoveReqUi(List(n), copy = false, n.parentId)))),
       Some(MenuItem("コピー…", () => Store.moveReq := Some(MoveReqUi(List(n), copy = true, n.parentId)), sep = !edit)),
       Option.when(edit)(MenuItem("ごみ箱へ", () => trash(List(n))(), danger = true, sep = true))

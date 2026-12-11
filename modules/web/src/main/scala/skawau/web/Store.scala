@@ -28,6 +28,7 @@ object Store {
 
   /** 画面の上に重ねるダイアログ（App.st が描く）. */
   val shareFor: RV[Option[NodeDto]] = RV(None)
+  val expiryFor: RV[Option[NodeDto]] = RV(None)
   val moveReq: RV[Option[MoveReqUi]] = RV(None)
   val preview: RV[Option[PreviewReq]] = RV(None)
 

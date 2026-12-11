@@ -49,24 +49,14 @@ def facts(props: Props) = props.node.mapC(_.toList.flatMap { x =>
     Some("所有者" -> x.owner.name),
     Some("あなたの権限" -> Perm.label(x.perm)),
     Option.when(!x.isDir)("版" -> s"${x.version}"),
-    x.expiresAt.map(t => "有効期限" -> s"${Fmt.dateTime(t)}（過ぎるとごみ箱へ）")
+    x.expiresAt.filterNot(_ => Perm.canEdit(x.perm)).map(t => "有効期限" -> s"${Fmt.dateTime(t)}（過ぎるとごみ箱へ）")
   ).flatten
 })
 
 /** 有効期限を変えられるか（編集できるファイル）. */
 def canSetExpiry(props: Props) = props.node.mapC(_.exists(x => !x.isDir && Perm.canEdit(x.perm)))
-def hasExpiry(props: Props) = props.node.mapC(_.exists(_.expiresAt.isDefined))
-def expiryValue(props: Props) = props.node.mapC(_.flatMap(_.expiresAt).map(Fmt.localInput).getOrElse(""))
-
-/** 有効期限を設定する（at は ISO 8601 か 7d などの長さ. None で外す）. */
-def setExpiry(props: Props, at: Option[String]): Unit = props.node.v.foreach { x =>
-  Toasts.report(Api.setExpiry(x.id, at)) { n =>
-    Toasts.show(n.expiresAt.fold("有効期限を外しました")(t => s"有効期限を ${Fmt.dateTime(t)} にしました"))
-    Store.changed()
-  }
-}
-
-def setExpiryInput(props: Props, v: String): Unit = Fmt.fromLocalInput(v).foreach(at => setExpiry(props, Some(at)))
+def expiryText(props: Props) = props.node.mapC(_.flatMap(_.expiresAt).fold("設定していません")(t => s"${Fmt.dateTime(t)} に自動でごみ箱へ移ります"))
+def editExpiry(props: Props): Unit = Store.expiryFor := props.node.v
 
 def restore(props: Props, v: VersionDto): Unit = props.node.v.foreach { x =>
   Dialog.confirm(s"版 ${v.version}（${Fmt.dateTime(v.createdAt)}）に戻しますか？\n今の内容は新しい版として残ります。", "この版に戻す", danger = false) {
@@ -113,15 +103,9 @@ def share(props: Props): Unit = Store.shareFor := props.node.v
       </dl>
       <div v-if="canSetExpiry(props)" class="expiry">
         <h4>有効期限</h4>
-        <p class="muted small">過ぎると自動でごみ箱へ移ります（ごみ箱からは元に戻せます）。</p>
         <div class="row">
-          <input type="datetime-local" :value="expiryValue(props)" @change="setExpiryInput(props, Dom.value(event))">
-          <button v-if="hasExpiry(props)" class="small" @click="setExpiry(props, None)">外す</button>
-        </div>
-        <div class="row quick">
-          <button class="small" @click='setExpiry(props, Some("1d"))'>1日後</button>
-          <button class="small" @click='setExpiry(props, Some("7d"))'>7日後</button>
-          <button class="small" @click='setExpiry(props, Some("30d"))'>30日後</button>
+          <span class="muted small grow">{{ expiryText(props) }}</span>
+          <button class="small" @click="editExpiry(props)">変更…</button>
         </div>
       </div>
     </div>
@@ -169,5 +153,4 @@ def share(props: Props): Unit = Store.shareFor := props.node.v
 .badge { margin-left: .4rem; }
 .expiry { margin-top: 1rem; }
 .expiry h4 { margin: 0 0 .2rem; font-size: .9rem; }
-.expiry .quick { margin-top: .4rem; }
 </style>

@@ -24,10 +24,9 @@ object Fmt {
   }
 
   /** datetime-local の入力欄の値（端末の時刻で "yyyy-MM-ddTHH:mm"）. */
-  def localInput(t: Timestamp): String = {
-    val d = t.toDate
-    f"${isoDate(d)}T${d.getHours().toInt}%02d:${d.getMinutes().toInt}%02d"
-  }
+  def localInput(t: Timestamp): String = localInputOf(t.toDate)
+
+  def localInputOf(d: js.Date): String = f"${isoDate(d)}T${d.getHours().toInt}%02d:${d.getMinutes().toInt}%02d"
 
   /** datetime-local の入力欄の値を ISO 8601（UTC）にする（空・不正なら None）. */
   def fromLocalInput(v: String): Option[String] =
