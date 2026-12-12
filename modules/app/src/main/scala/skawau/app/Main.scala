@@ -13,7 +13,7 @@ import sbirds.auth.{IdpDirectory, OidcClient, OidcConfig}
 import skawau.core.Actor
 import skawau.db.*
 import sbirds.observe.{HttpClientTelemetry, HttpTelemetry, Metrics, RumRoutes, Telemetry}
-import sbirds.http.{Errors, Health, RateLimit, RateLimitConfig, SecurityHeaders, Spa}
+import sbirds.http.{Errors, Health, RateLimit, RateLimitConfig, SecurityHeaders, Spa, UserEventRoutes, UserReconciler}
 import sbirds.observe.Log
 import skawau.core.ErrorCode
 import sbirds.storage.S3Config
@@ -74,13 +74,16 @@ object Main extends IOApp.Simple {
         topic <- Resource.eval(fs2.concurrent.Topic[IO, FeedItem])
         feed = new EventFeed(activity, topic)
         _ <- Resource.eval(startupNotes(cfg))
+        // IdP（sruru）で使えなくなった利用者を止める（知らせの受け口と、1 日 1 回の照らし合わせ. OIDC を使うときだけ）
+        idpEvents = new IdpUserEvents(users)
+        directory = new IdpDirectory(http, cfg.oidc)
         loops = List[IO[Unit]](
           feed.loop,
           blobLoop(nodes, blobs),
           trashLoop(nodes, lock, cfg),
           expiryLoop(nodes, lock),
           purgeLoop(users, activity, counter, lock)
-        )
+        ) :+ UserReconciler.optional(oidc, http, lock, idpEvents)(users.oidcSubs)
         _ <- loops.traverse_(_.background)
         rest =
           // ロードバランサー用のヘルスチェック。DB（プライマリ）に書けない状態なら 503
@@ -90,6 +93,7 @@ object Main extends IOApp.Simple {
             e => Log.report(ErrorCode.HealthCheckFailed, "", e),
             errorDetail = true
           ) <+>
+            UserEventRoutes.optional(oidc, idpEvents) <+>
             new AuthRoutes(oidc, users, activity, office, sess, cfg.api).routes <+>
             new UserRoutes(users, nodes, activity, files, blobs, sess).routes <+>
             new OfficeRoutes(office, files, nodes, shares, sess).routes <+>
@@ -102,7 +106,7 @@ object Main extends IOApp.Simple {
               activity,
               users,
               notifier,
-              new IdpDirectory(http, cfg.oidc),
+              directory,
               sess,
               cfg.api
             ).routes <+>

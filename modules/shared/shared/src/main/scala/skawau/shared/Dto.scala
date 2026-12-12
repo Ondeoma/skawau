@@ -302,7 +302,9 @@ final case class AdminUserDto(id: UUID,
                               lastLoginAt: Option[Timestamp],
                               groups: List[String],
                               used: Long,
-                              quota: Option[Long])
+                              quota: Option[Long],
+                              /** IdP（sruru）で使えなくなっている（IdP で戻すと自動で外れる. disabled とは別） */
+                              idpRevoked: Boolean = false)
   derives Encoder.AsObject, Decoder
 
 /** quotaMb: 0 未満で無制限（既定に戻す）. */

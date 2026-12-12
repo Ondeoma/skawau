@@ -33,8 +33,11 @@ final class StreamRoutes(feed: EventFeed, val sessions: SessionAuth) extends Rou
       }
       // 接続が切られないよう 20 秒ごとに空の行を送る
       val ping = Stream.awakeEvery[IO](20.seconds).as(ServerSentEvent(comment = Some("ping")))
-      val body = Stream.emit(ServerSentEvent(retry = Some(5.seconds), comment = Some("hello"))) ++
-        events.merge(ping)
+      // 無効にされた・IdP で止められた・ログアウトした人の接続は、確かめ直したときに切る
+      val gone = Stream.awakeEvery[IO](StreamRoutes.Recheck).evalMap(_ => sessions.fromRequest(req)).exists(_.isEmpty)
+      val body =
+        (Stream.emit(ServerSentEvent(retry = Some(5.seconds), comment = Some("hello"))) ++
+          events.merge(ping)).interruptWhen(gone)
       // 接続中の数（skorimako のゲージ）
       Ok(body.through(s =>
         Stream.bracket(sbirds.observe.Metrics.upDown("skawau.sse.connections", 1))(_ =>
@@ -47,4 +50,10 @@ final class StreamRoutes(feed: EventFeed, val sessions: SessionAuth) extends Rou
   private def sse(kind: String, data: Json): ServerSentEvent =
     ServerSentEvent(data = Some(data.noSpaces), eventType = Some(kind))
 
+}
+
+object StreamRoutes {
+
+  /** つながっている間に認証を確かめ直す間隔. */
+  val Recheck: FiniteDuration = 1.minute
 }
