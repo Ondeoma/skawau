@@ -161,8 +161,14 @@ object Main extends IOApp.Simple {
       } yield ()).useForever
     } yield ()
 
+  /** ウイルスチェックの設定（CLAMAV・CLAMAV_ON_FAIL・CLAMAV_MAX_MB. CLAMAV がなければ調べない）。 */
+  private val scanConfig: IO[Option[sbirds.storage.ScanConfig]] =
+    IO.fromEither(sbirds.storage.ScanConfig.fromEnv(sbirds.http.Env.opt).left.map(new IllegalArgumentException(_)))
+
   private def blobStore(cfg: AppConfig): Resource[IO, Option[sbirds.storage.BlobStore]] = cfg.s3 match {
-    case Some(c) => S3BlobStore.resource(c).evalTap(_.ensureBucket).map(Some(_))
+    case Some(c) => S3BlobStore.resource(c).evalTap(_.ensureBucket).evalMap(b =>
+        scanConfig.map(scan => Some(sbirds.storage.ScanningBlobStore.wrap(b, scan)))
+      )
     case None =>
       Resource.eval(sbirds.observe.Log.println("[skawau] WARNING: S3_ENDPOINT が未設定のため、ファイルを保存できません").as(None))
   }
