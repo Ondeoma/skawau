@@ -1,5 +1,6 @@
 # sbirds-deploy が読む、組み合わせのための宣言（書き方は sbirds-deploy の README）
 needs: [postgres, pgroonga, s3]
+wants: [clamav]
 ha: true                # 複数台で動かせる（scripts/ha-up.sh で確かめている）
 secrets:                # サービス固有の秘密の値と、その作り方（token・base64-32・input・optional）
   ONLYOFFICE_JWT_SECRET: optional
