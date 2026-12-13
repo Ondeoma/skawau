@@ -48,7 +48,7 @@ class IdpRevokeSpec extends CatsEffectSuite {
       adminGroups = Set.empty,
       cookieSecure = false,
       publicUrl = "http://localhost",
-      appSecret = "secret-0123456789"
+      appSecret = "secret-0123456789abcdefghijklmnopqrs"
     )
   private val oidcCfg = OidcConfig("http://idp.invalid", "skawau", "secret", "http://localhost/auth/callback")
 

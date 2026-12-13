@@ -39,7 +39,12 @@ class StoreSpec extends CatsEffectSuite {
       if cfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定"))
       else {
         val xa = xaFixture()
-        body(Env(xa, new UserStore(xa), new NodeStore(xa), new ShareStore(xa)))
+        body(Env(
+          xa,
+          new UserStore(xa),
+          new NodeStore(xa),
+          new ShareStore(xa, new sbirds.auth.SecretBox("test-secret-0123456789abcdefghijk", "skawau-secret-box:"))
+        ))
       }
     }
 

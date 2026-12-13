@@ -10,6 +10,7 @@ import org.http4s.ember.client.EmberClientBuilder
 import org.http4s.ember.server.EmberServerBuilder
 import skawau.api.*
 import sbirds.auth.{IdpDirectory, OidcClient, OidcConfig}
+import skawau.auth.SecretBox
 import skawau.core.Actor
 import skawau.db.*
 import sbirds.observe.{HttpClientTelemetry, HttpTelemetry, Metrics, RumRoutes, Telemetry}
@@ -59,7 +60,8 @@ object Main extends IOApp.Simple {
         ).withIdleConnectionTime(60.seconds).build.map(HttpClientTelemetry(_))
         users = new UserStore(xa)
         nodes = new NodeStore(xa)
-        shares = new ShareStore(xa)
+        box = SecretBox(cfg.api.appSecret, sbirds.auth.SecretBox.previous(sys.env.get("APP_SECRET_PREVIOUS")))
+        shares = new ShareStore(xa, box)
         activity = new ActivityStore(xa)
         lock = new JobLock(xa, cfg.nodeId)
         counter = new SharedCounter(xa)
@@ -82,7 +84,8 @@ object Main extends IOApp.Simple {
           blobLoop(nodes, blobs),
           trashLoop(nodes, lock, cfg),
           expiryLoop(nodes, lock),
-          purgeLoop(users, activity, counter, lock)
+          purgeLoop(users, activity, counter, lock),
+          Secrets.migrate(xa, lock, box)
         ) :+ UserReconciler.optional(oidc, http, lock, idpEvents)(users.oidcSubs)
         _ <- loops.traverse_(_.background)
         rest =

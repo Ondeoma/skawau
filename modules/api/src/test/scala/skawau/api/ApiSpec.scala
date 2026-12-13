@@ -16,7 +16,7 @@ class ApiSpec extends CatsEffectSuite {
     adminGroups = Set.empty,
     cookieSecure = false,
     publicUrl = "http://localhost",
-    appSecret = "secret-0123456789",
+    appSecret = "secret-0123456789abcdefghijklmnopqrs",
     maxUploadBytes = 100,
     maxConcurrentUploads = 1
   )

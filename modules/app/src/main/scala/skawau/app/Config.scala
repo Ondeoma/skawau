@@ -57,11 +57,11 @@ object Config {
         case _ => Left("OIDC_ISSUER・OIDC_CLIENT_ID・OIDC_CLIENT_SECRET を設定してください（開発中は DEV_LOGIN=true で省略できます）")
       }
       secret <- opt("APP_SECRET") match {
-        case Some(s) if s.length >= 16 => Right(s)
-        case Some(_) => Left("APP_SECRET は16文字以上にしてください")
+        case Some(s) => sbirds.auth.SecretBox.checkSecret(s)
         // 固定の値は、開発用のログインで OIDC も https もないときだけ（本番の設定の誤りで使われないように）
-        case None if devLogin && oidc.isEmpty && !pub.startsWith("https://") => Right("skawau-development-secret")
-        case None => Left("APP_SECRET（16文字以上の秘密の値）を設定してください")
+        case None if devLogin && oidc.isEmpty && !pub.startsWith("https://") =>
+          Right("skawau-development-secret-0123456789")
+        case None => Left("APP_SECRET（32文字以上の秘密の値）を設定してください")
       }
       off <- office(pub)
       maxUpload = long("MAX_UPLOAD_MB").getOrElse(10240L) * 1024 * 1024

@@ -100,7 +100,8 @@ Docker で動かす例（アプリ・DB・S3 互換ストレージ・ONLYOFFICE�
 | `OIDC_GROUPS_CLAIM` | 所属グループのクレーム名（既定 `groups`）。グループへの共有に使う |
 | `ADMIN_GROUPS` | システム管理者にするグループ（カンマ区切り）。画面からも管理者を付けられる |
 | `GUEST_GROUPS` | 外部の人にするグループ（カンマ区切り。管理者は除く）。共有されたものだけを使い、自分のルートには作れない（共有・公開リンクも作れない）。共有の相手の候補とメールアドレスからの検索は空を返す |
-| `APP_SECRET` | 16文字以上の秘密の値（公開リンクの Cookie・Document Server に渡す URL の署名） |
+| `APP_SECRET` | 32文字以上の乱数（`openssl rand -base64 48` など。公開リンクの Cookie・Document Server に渡す URL の署名と、公開リンクのトークンの暗号化）。32文字に満たなければ起動しない |
+| `APP_SECRET_PREVIOUS` | 前の `APP_SECRET`（カンマ区切りで複数可）。`APP_SECRET` を入れ替えるときだけ入れる。起動のときに前の鍵の暗号文を今の鍵で書き直す（ログの `[secret-rewrap]`）ので、済んだら外す（前の値で署名した Cookie・URL は使えなくなる） |
 | `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` / `S3_REGION` / `S3_PATH_STYLE` | ファイルの中身の保存先（必須） |
 | `CLAMAV` / `CLAMAV_ON_FAIL` / `CLAMAV_MAX_MB` | 保存の前のウイルスチェック（clamd の `host:port`。未設定なら調べない）。対象は保存するファイル（WebDAV・公開リンクからの受け取りを含む）。ウイルスなら保存しない（SBL-1101）。clamd につながらないときは `reject`（既定。SBL-9501 で断る）か `allow`（調べずに保存）。`CLAMAV_MAX_MB`（既定 100）より大きいものは調べない |
 | `ONLYOFFICE_URL` | ブラウザから見た Document Server の URL（未設定なら ONLYOFFICE 連携なし。Office 文書はダウンロードだけ） |

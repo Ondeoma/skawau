@@ -62,7 +62,9 @@ skea・skiwi・skaka（Web 会議）とは OAuth で連携します（8章）。
   中身が同じ保存（sha256 が一致）は版を増やさない。
 - `blob_trash(key)` … 消す S3 のオブジェクト。DB の削除（完全に削除・古い版）と同じトランザクションで積み、ワーカーが消す（DB と S3 の食い違いを防ぐ）。
 - `favorite(user_id, node_id)`
-- `share(id, node_id, owner_id, kind, user_id, group_id, permission, token, password_hash, expires_at, label)`
+- `share(id, node_id, owner_id, kind, user_id, group_id, permission, token_hash, token_enc, password_hash, expires_at, label)`
+  … 公開リンクのトークンは平文で持たない。引くための SHA-256（`token_hash`）と、画面に表示し直すための暗号文（`token_enc`。`APP_SECRET` の鍵で、
+  lib の `SecretBox` の v2。文脈 `share.token_enc:id` を AAD にする）。前の版の平文の列 `token` は、起動のときに移して空にする（`Secrets.migrate` が lib の `SecretRewrap` を呼ぶ。`job_lock` で 1 台だけ。次の版で消す）。
   … `kind` は `user` / `group` / `link`、`permission` は `view` / `edit`（公開リンクのフォルダは `upload` も）。
 - `file_event(id, node_id, owner_id, lineage uuid[], actor_id, via, kind, name, path, detail)` … 変更履歴。`lineage`（祖先と自分）で、
   共有の相手に知らせる範囲・アクティビティに出す範囲を決める。所有者以外にはパス（共有の起点より上のフォルダ名）を見せない。
