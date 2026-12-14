@@ -70,7 +70,7 @@ object Main extends IOApp.Simple {
         sess = new SessionAuth(users, cfg.api)
         files = new FileService(nodes, users, blobs, cfg.api)
         office = new OfficeService(files, http, cfg.api)
-        pushStore = new sbirds.push.PushStore(xa)
+        pushStore = new sbirds.push.PushStore(xa, Some(box))
         push <- Resource.eval(sbirds.push.PushService.create(pushStore, http, cfg.api.publicUrl, "skawau"))
         notifier = new Notifier(activity, Some(push))
         topic <- Resource.eval(fs2.concurrent.Topic[IO, FeedItem])
@@ -270,8 +270,7 @@ object Main extends IOApp.Simple {
   private val headerPolicy = SecurityHeaders.Policy(
     frameOptions = Some("SAMEORIGIN"),
     referrer = Some("same-origin"),
-    csp = Some(BaseCsp),
-    keepExisting = true
+    csp = Some(BaseCsp)
   )
 
   /**
