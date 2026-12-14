@@ -56,9 +56,9 @@ final class SessionAuth(users: UserStore, cfg: ApiConfig) {
 
   /**
    * この画面から送られた要求か（Cookie のセッションでの更新系の要求に使う CSRF の対策）。
-   * SameSite=Lax の Cookie は同じサイトの別のサブドメインからの送信を防げないため、Sec-Fetch-Site（なければ Origin・Referer）で確かめる。
+   * SameSite=Lax の Cookie は同じサイトの別のサブドメインからの送信を防げないため、Sec-Fetch-Site と Origin（なければ Referer）で確かめる。
    */
-  private val csrf = Csrf.Policy(cfg.publicUrl).copy(trustFetchSite = true)
+  private val csrf = Csrf.Policy(cfg.publicUrl)
 
   def sameOrigin(req: Request[IO]): Boolean = Csrf.fromOwnScreen(req, csrf)
 
@@ -67,12 +67,13 @@ final class SessionAuth(users: UserStore, cfg: ApiConfig) {
 
   private def bearer(req: Request[IO]): Option[String] = HttpParts.bearer(req).filter(ApiKeys.looksLike)
 
-  def issue(user: User, idToken: Option[String] = None): IO[ResponseCookie] =
-    cookie.issue((hash, expires) => users.createSession(hash, user.id, expires, idToken))
+  /** claims: LoginResult.sessionClaims（開発用のログインでは None）. */
+  def issue(user: User, claims: Option[String] = None): IO[ResponseCookie] =
+    cookie.issue((hash, expires) => users.createSession(hash, user.id, expires, claims))
 
-  /** sbirds のアプリの表示名（ログインしたときの ID トークンにある. API キーや開発用のログインでは空）. */
-  def appNames(req: Request[IO]): IO[Map[String, String]] = cookie.appNames(req)(users.sessionIdToken)
+  /** sbirds のアプリの表示名（ログインしたときにセッションに持った項目にある. API キーや開発用のログインでは空）. */
+  def appNames(req: Request[IO]): IO[Map[String, String]] = cookie.appNames(req)(users.sessionClaims)
 
-  /** セッションを消す. IdP からもログアウトするための id_token（OIDC でログインしていたとき）と、Cookie を消す指示を返す. */
-  def revoke(req: Request[IO]): IO[(Option[String], ResponseCookie)] = cookie.revoke(req)(users.deleteSession)
+  /** セッションを消す. Cookie を消す指示を返す. */
+  def revoke(req: Request[IO]): IO[ResponseCookie] = cookie.revoke(req)(users.deleteSession)
 }
