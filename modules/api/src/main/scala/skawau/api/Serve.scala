@@ -78,7 +78,7 @@ object Serve {
             "Cross-Origin-Resource-Policy" -> "same-origin",
             "Last-Modified" -> httpDate.format(n.updatedAt),
             "Accept-Ranges" -> "bytes",
-            "Content-Disposition" -> Names.contentDisposition(n.name, inline),
+            "Content-Disposition" -> sbirds.http.HttpParts.contentDisposition(n.name, inline),
             "X-Content-Type-Options" -> "nosniff",
             "Cache-Control" -> "private, no-cache"
           ) ++
@@ -110,7 +110,7 @@ object Serve {
     files.zipOf(items).map(body =>
       Response[IO](Status.Ok).withBodyStream(metered(body, via, "zip", first = true)).putHeaders(
         "Content-Type" -> "application/zip",
-        "Content-Disposition" -> Names.contentDisposition(fileName, inline = false),
+        "Content-Disposition" -> sbirds.http.HttpParts.contentDisposition(fileName),
         "Cache-Control" -> "no-store"
       )
     )

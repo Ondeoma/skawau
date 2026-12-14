@@ -122,7 +122,7 @@ final class FileService(nodes: NodeStore, users: UserStore, blobs: Option[BlobSt
     ))
 
   // 同時に受け取る本文の数（ノードごと）。大きな本文を並べて送りつけて、一時ディスクを使い切らせないように
-  private val receiving = new InFlight[Unit](cfg.maxConcurrentUploads)
+  private val receiving = new sbirds.http.KeyedGate[Unit](cfg.maxConcurrentUploads)
 
   /**
    * 本文を一時ファイルに受け取る。declared（Content-Length）が上限（max）か残りの容量（room）を超えていれば読まずに断り、
@@ -141,7 +141,7 @@ final class FileService(nodes: NodeStore, users: UserStore, blobs: Option[BlobSt
         case Some(r) => IO.pure(Left(noRoom(r)))
         case None =>
           receiving.guard(())(IO.pure(Left(AppError(ErrorCode.UploadBusy))))(
-            TempBody.receive(body, limit)(if limit < max then noRoom(limit) else tooLarge)(f)
+            TempUpload.receiveOr(body, limit)(if limit < max then noRoom(limit) else tooLarge)((tmp, _) => f(tmp))
           )
       }
   }

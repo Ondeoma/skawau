@@ -61,7 +61,7 @@ final class OfficeRoutes(office: OfficeService,
     office.checkUrl(param(req, "t"), id, Signed.Callback) match {
       case Left(e) => rejected(ErrorCode.OfficeTokenInvalid, e, Status.Forbidden)
       case Right(t) =>
-        BodyLimit(req).as[Json].attempt.flatMap {
+        sbirds.http.BodyLimit.limited(req, BodyMax.Default).as[Json].attempt.flatMap {
           case Left(_) => rejected(ErrorCode.OfficeCallbackInvalid, "本文が読めません", Status.BadRequest)
           case Right(raw) =>
             office.callbackBody(req, raw) match {

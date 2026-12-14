@@ -219,11 +219,5 @@ object FileKind {
 
 }
 
-/** 表示の補助（バイト数など. 画面とサーバーで同じ表記にする）. */
-object Bytes {
-  def format(n: Long): String =
-    if (n < 1024) s"$n B"
-    else if (n < 1024L * 1024) f"${n / 1024.0}%.1f KB"
-    else if (n < 1024L * 1024 * 1024) f"${n / 1024.0 / 1024.0}%.1f MB"
-    else f"${n / 1024.0 / 1024.0 / 1024.0}%.2f GB"
-}
+/** バイト数の表示（sbirds-lib. 画面とサーバーで同じ表記にする）. */
+export sbirds.shared.Bytes

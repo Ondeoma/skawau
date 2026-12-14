@@ -1,7 +1,6 @@
 package skawau.api
 
 import cats.effect.*
-import cats.syntax.all.*
 import fs2.Stream
 import munit.CatsEffectSuite
 import skawau.core.ErrorCode
@@ -66,20 +65,6 @@ class ApiSpec extends CatsEffectSuite {
       _ <- first.joinWithNever
       third <- files.receive(bytes(1))(size)
       _ = assertEquals(third, Right(1L))
-    } yield ()
-  }
-
-  test("InFlight は鍵ごとに数え、終われば空く") {
-    val f = new InFlight[String](2)
-    for {
-      gate <- Deferred[IO, Unit]
-      running <- List.fill(2)(f.guard("a")(IO.pure("busy"))(gate.get.as("ok")).start).sequence
-      _ <- IO.cede.replicateA_(10)
-      _ <- f.guard("a")(IO.pure("busy"))(IO.pure("ok")).map(assertEquals(_, "busy"))
-      _ <- f.guard("b")(IO.pure("busy"))(IO.pure("ok")).map(assertEquals(_, "ok"))
-      _ <- gate.complete(())
-      _ <- running.traverse_(_.joinWithNever)
-      _ <- f.guard("a")(IO.pure("busy"))(IO.pure("ok")).map(assertEquals(_, "ok"))
     } yield ()
   }
 

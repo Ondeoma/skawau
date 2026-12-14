@@ -6,7 +6,6 @@ import io.circe.syntax.*
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.headers.{`Content-Length`, `Content-Type`}
-import fs2.io.file.Files
 import sbirds.storage.BlobStore
 import sbirds.auth.Crypto
 import sbirds.shared.AppError
@@ -161,7 +160,7 @@ final class UserRoutes(users: UserStore,
   private def getAdminStats(req: Request[IO]): IO[Response[IO]] =
     admin(req)(_ => nodes.stats.flatMap(Ok(_)))
 
-  private val avatarTypes = Set("image/png", "image/jpeg", "image/gif", "image/webp")
+  private val avatarTypes = sbirds.shared.ImageType.Raster
   private val avatarMaxBytes = 2L * 1024 * 1024
 
   /** アイコンを差し替える（URL は画像を変えるたびに変え、ブラウザのキャッシュを効かせる）。 */
@@ -170,16 +169,14 @@ final class UserRoutes(users: UserStore,
 
   /** 本文（画像）を一時ファイルに受け取って S3 に置く。 */
   private def storeAvatar(s: AuthSession, store: BlobStore, ct: String, body: fs2.Stream[IO, Byte]): IO[Response[IO]] =
-    respond(TempBody.receive(body, avatarMaxBytes)(
+    respond(TempUpload.receiveOr(body, avatarMaxBytes)(
       AppError(ErrorCode.AvatarTooLarge, s"画像が大きすぎます（上限 ${Bytes.format(avatarMaxBytes)}）")
-    )(tmp =>
-      Files[IO].size(tmp).flatMap(size =>
-        if size == 0 then IO.pure(Left(AppError(ErrorCode.AvatarEmpty)))
-        else {
-          val key = s"avatars/${s.userId}/${UUID.randomUUID()}"
-          (store.put(key, tmp, ct) *> replaceAvatar(s.userId, Some(key)) *> users.find(s.userId)).map(Right(_))
-        }
-      )
+    )((tmp, size) =>
+      if size == 0 then IO.pure(Left(AppError(ErrorCode.AvatarEmpty)))
+      else {
+        val key = s"avatars/${s.userId}/${UUID.randomUUID()}"
+        (store.put(key, tmp, ct) *> replaceAvatar(s.userId, Some(key)) *> users.find(s.userId)).map(Right(_))
+      }
     ))(u => Ok(Json.obj("avatarUrl" -> u.flatMap(_.avatarUrl).asJson)))
 
   /** 表示名・APIキーの名前の長さの上限。 */

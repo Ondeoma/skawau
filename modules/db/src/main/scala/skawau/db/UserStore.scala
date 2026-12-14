@@ -13,7 +13,7 @@ import java.time.Instant
 import java.util.UUID
 
 /** ユーザー・グループ・セッション・ログイン途中の状態・APIキー。 */
-final class UserStore(xa: Transactor[IO]) extends TxStore(xa) {
+final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa) {
 
   private val userCols = fr"u.id, u.sub, u.name, u.email, u.avatar_url, u.is_admin, u.disabled, u.quota_bytes"
 
@@ -171,40 +171,17 @@ final class UserStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   /** claims: ログインしたときの LoginResult.sessionClaims（アプリの一覧・アカウントの確かめに要る項目だけ. 開発用のログインでは None）. */
   def createSession(hash: Array[Byte], userId: UUID, expires: Instant, claims: Option[String] = None): IO[Unit] = tx(
-    sql"insert into session (token_hash, user_id, expires_at, sso_claims) values ($hash, $userId, $expires, $claims)".update.run.void
+    sessions.create(hash, userId, expires, claims)
   )
 
   def findSession(hash: Array[Byte], now: Instant): IO[Option[(User, List[Group])]] = tx(
-    sql"select user_id from session where token_hash = $hash and expires_at > $now".query[UUID].option.flatMap {
+    sessions.userId(hash, now).flatMap {
       case None => none[(User, List[Group])].pure[ConnectionIO]
       case Some(uid) => usableWithGroups(uid)
     }
   )
 
-  /** セッションに持った項目（OIDC でログインしたとき. AppNames.fromStored で読む）. */
-  def sessionClaims(hash: Array[Byte]): IO[Option[String]] =
-    tx(sql"select coalesce(sso_claims, id_token) from session where token_hash = $hash".query[Option[
-      String
-    ]].option.map(_.flatten))
-
-  /** セッションを消す. */
-  def deleteSession(hash: Array[Byte]): IO[Unit] =
-    tx(sql"delete from session where token_hash = $hash".update.run.void)
-
-  def purgeExpired(now: Instant): IO[Unit] = tx(sql"delete from session where expires_at < $now".update.run *>
-    sql"delete from login_state where created_at < now() - interval '1 hour'".update.run.void)
-
-  // ---------------------------------------------------------------- ログイン途中の状態（OIDC）
-
-  def saveLoginState(state: String, verifier: String, nonce: String, returnTo: String): IO[Unit] = tx(
-    sql"insert into login_state (state, verifier, nonce, return_to) values ($state, $verifier, $nonce, $returnTo)".update.run.void
-  )
-
-  /** 取り出して消す（1回だけ使える）。 */
-  def takeLoginState(state: String): IO[Option[(String, String, String)]] = tx(
-    sql"""delete from login_state where state = $state and created_at > now() - interval '15 minutes'
-          returning verifier, nonce, return_to""".query[(String, String, String)].option
-  )
+  def purgeExpired(now: Instant): IO[Unit] = tx(sessions.purge(now).void)
 
   // ---------------------------------------------------------------- APIキー
 

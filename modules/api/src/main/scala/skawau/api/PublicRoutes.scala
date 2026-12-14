@@ -281,7 +281,7 @@ final class PublicRoutes(files: FileService,
   }
 
   // 同時にアップロードできる本数（リンクごと・ノードごと）
-  private val uploading = new InFlight[UUID](4)
+  private val uploading = new sbirds.http.KeyedGate[UUID](4)
 
   /** ZIP にまとめられる、選んだものの数。 */
   private val MaxZipItems = 1000

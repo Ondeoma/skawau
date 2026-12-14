@@ -42,11 +42,4 @@ object Names {
 
   /** 「a/b/c」をセグメントに分ける（空のセグメントは除く。URL デコード済みのもの）。 */
   def segments(path: String): List[String] = path.split('/').toList.map(normalize).filter(_.nonEmpty)
-
-  /** Content-Disposition のファイル名（RFC 6266 / 5987）。 */
-  def contentDisposition(name: String, inline: Boolean): String = {
-    val ascii = name.map(c => if c < 0x20 || c > 0x7e || c == '"' || c == '\\' then '_' else c)
-    val enc = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
-    s"""${if inline then "inline" else "attachment"}; filename="$ascii"; filename*=UTF-8''$enc"""
-  }
 }

@@ -50,8 +50,7 @@ final class DavRoutes(files: FileService, nodes: NodeStore, val sessions: Sessio
   private def xml(status: Status, body: String): Response[IO] =
     Response[IO](status).withEntity(body).putHeaders("Content-Type" -> "application/xml; charset=utf-8")
 
-  private def esc(s: String): String =
-    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+  private def esc(s: String): String = sbirds.shared.Html.escape(s)
 
   private def href(segs: List[String], dir: Boolean): String =
     ("/" + (Prefix :: segs.map(UrlPath.encodeSegment)).mkString("/")) +

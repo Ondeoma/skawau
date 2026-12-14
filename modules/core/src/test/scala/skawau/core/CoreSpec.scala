@@ -21,11 +21,11 @@ class CoreSpec extends munit.FunSuite {
   }
 
   test("ログイン後に戻る先は同じサイトのパスだけ") {
-    assertEquals(skawau.shared.ReturnTo.orRoot(Some("/files/1?x=2")), "/files/1?x=2")
-    assertEquals(skawau.shared.ReturnTo.orRoot(Some("//evil.example")), "/")
-    assertEquals(skawau.shared.ReturnTo.orRoot(Some("/\\evil.example")), "/")
-    assertEquals(skawau.shared.ReturnTo.orRoot(Some("https://evil.example")), "/")
-    assertEquals(skawau.shared.ReturnTo.orRoot(Some("/a\nb")), "/")
+    assertEquals(sbirds.shared.SafePath.orElse(Some("/files/1?x=2")), "/files/1?x=2")
+    assertEquals(sbirds.shared.SafePath.orElse(Some("//evil.example")), "/")
+    assertEquals(sbirds.shared.SafePath.orElse(Some("/\\evil.example")), "/")
+    assertEquals(sbirds.shared.SafePath.orElse(Some("https://evil.example")), "/")
+    assertEquals(sbirds.shared.SafePath.orElse(Some("/a\nb")), "/")
   }
 
   test("同じ名前があるときの別名（大文字小文字は区別しない）") {
@@ -40,12 +40,6 @@ class CoreSpec extends munit.FunSuite {
     assertEquals(Names.segments("/a//b/ c /"), List("a", "b", "c"))
     val decomposed = "プロジェクト" // ﾌﾟﾛｼﾞｪｸﾄ（結合文字）
     assertEquals(Names.normalize(decomposed), "プロジェクト")
-  }
-
-  test("Content-Disposition（日本語のファイル名）") {
-    val h = Names.contentDisposition("見積書 2026.pdf", inline = false)
-    assert(h.startsWith("attachment; filename=\""))
-    assert(h.contains("filename*=UTF-8''%E8%A6%8B%E7%A9%8D%E6%9B%B8%202026.pdf"))
   }
 
   test("ファイルの種類と ONLYOFFICE の形式") {

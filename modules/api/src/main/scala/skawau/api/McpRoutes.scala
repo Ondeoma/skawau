@@ -35,7 +35,7 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
   private val base = publicUrl.stripSuffix("/")
 
   /** read_file を同時に動かす数（ノードごと。50MB までをメモリに読み、Office 文書は展開するため）。 */
-  private val reading = new InFlight[Unit](4)
+  private val reading = new sbirds.http.KeyedGate[Unit](4)
 
   /** read_file で返す文字数の上限（既定）。 */
   private val DefaultChars = 100000
@@ -583,7 +583,7 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
       maxBatch = 50,
       batchTooLarge = n => s"バッチは${n}件までです",
       // write_file の中身を本文で受けるので、/mcp だけ上限を大きくする
-      maxBodyBytes = Some(BodyLimit.Mcp),
+      maxBodyBytes = Some(BodyMax.Mcp),
       readOnlyDenied = "参照専用の APIキーでは変更できません",
       hideDenied = false
     )
