@@ -463,13 +463,13 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
                 opt(a, "expiresAt"),
                 opt(a, "label")
               )
-              call(Method.POST, path("api", "files", id, "shares"), Some(req.asJson.dropNullValues)).map(_.map(sh =>
-                s"公開リンクを作りました（${Perm.label(s(sh, "permission"))}${
-                    if sh.hcursor.get[Boolean]("hasPassword").getOrElse(false) then "、パスワードあり" else ""
-                  }）: ${s(sh, "url")}${
-                    sh.hcursor.get[String]("downloadUrl").toOption.fold("")(d => s"\n直接ダウンロードのリンク: $d")
-                  }"
-              ))
+              call(Method.POST, path("api", "files", id, "shares"), Some(req.asJson.dropNullValues)).map(_.map { sh =>
+                val locked = sh.hcursor.get[Boolean]("hasPassword").getOrElse(false)
+                val direct = sh.hcursor.get[String]("downloadUrl").toOption.fold("")(d =>
+                  s"\n直接ダウンロードのリンク: $d" + (if locked then "（POST で本文に {\"password\": \"...\"}）" else "")
+                )
+                s"公開リンクを作りました（${Perm.label(s(sh, "permission"))}${if locked then "、パスワードあり" else ""}）: ${s(sh, "url")}$direct"
+              })
             }
           }
         )

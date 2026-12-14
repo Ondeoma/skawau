@@ -42,6 +42,7 @@ final class PublicRoutes(files: FileService,
     case req @ POST -> Root / "api" / "public" / token / "folders" => postPublicFolders(req, token)
     case req @ GET -> Root / "api" / "public" / token / "office" => getPublicOffice(req, token)
     case req @ GET -> Root / "d" / token => getDirectDownload(req, token)
+    case req @ POST -> Root / "d" / token => postDirectDownload(req, token)
   }
 
   private def getPublic(req: Request[IO], token: String): IO[Response[IO]] =
@@ -75,20 +76,27 @@ final class PublicRoutes(files: FileService,
         // パスワードのないリンクは確かめる物がない（失敗として数えない）
         case Some((sh, _)) if sh.passwordHash.isEmpty => NoContent()
         case Some((sh, _)) =>
-          // 先に 1 回分を数えてから確かめる（並べて送って、上限を超えて試せないように）。正しければ数え直す
-          val keys = failureKeys(req, sh.id)
-          keys.traverse((k, max) => failures.hit(k, FailureWindow).map(_ > max)).flatMap(over =>
-            if over.exists(identity) then err(ErrorCode.LinkPasswordLocked)
-            else
-              verifyPassword(r.password, sh.passwordHash.get).flatMap {
-                case None => err(ErrorCode.LinkBusy)
-                case Some(true) => keys.traverse_((k, _) => failures.reset(k)) *>
-                    NoContent().map(_.addCookie(linkCookie(token, sh)))
-                case Some(false) => IO.sleep(1.second) *> err(ErrorCode.LinkPasswordWrong)
-              }
-          )
+          withPassword(req, sh.id, sh.passwordHash.get, r.password)(NoContent().map(_.addCookie(linkCookie(token, sh))))
       }
     )
+
+  /**
+   * パスワードを確かめ、正しければ ok を返す。先に 1 回分を数えてから確かめ（並べて送って、上限を超えて試せないように）、
+   * 正しければ数え直す。
+   */
+  private def withPassword(req: Request[IO], shareId: UUID, hash: String, password: String)(
+    ok: => IO[Response[IO]]): IO[Response[IO]] = {
+    val keys = failureKeys(req, shareId)
+    keys.traverse((k, max) => failures.hit(k, FailureWindow).map(_ > max)).flatMap(over =>
+      if over.exists(identity) then err(ErrorCode.LinkPasswordLocked)
+      else
+        verifyPassword(password, hash).flatMap {
+          case None => err(ErrorCode.LinkBusy)
+          case Some(true) => keys.traverse_((k, _) => failures.reset(k)) *> ok
+          case Some(false) => IO.sleep(1.second) *> err(ErrorCode.LinkPasswordWrong)
+        }
+    )
+  }
 
   /** パスワードを確かめたあとに渡す Cookie（そのリンクのパスだけに効く。24時間）。 */
   private def linkCookie(token: String, sh: ShareRow): ResponseCookie = {
@@ -142,9 +150,26 @@ final class PublicRoutes(files: FileService,
       case None => err(ErrorCode.LinkNotFoundOrExpired)
       case Some((sh, _)) if sh.passwordHash.isDefined || !grant(sh).canRead =>
         SeeOther(headers.Location(Uri(path = Uri.Path.unsafeFromString(s"/s/$token"))))
-      case Some((_, n)) if n.isDir => Serve.zip(files, List(n), n.name, actor.via)
-      case Some((_, n)) => nodes.event(n, actor, EventKind.LinkDownloaded) *> Serve.node(req, files, n, true, actor.via)
+      case Some((_, n)) => direct(req, n)
     }
+
+  /**
+   * API から 1 回でダウンロードする（`POST /d/{token}`、本文は `{"password": "..."}`）。パスワードつきのリンクは
+   * 正しいパスワードのときだけ返す（間違いの数え方・ロックは画面と同じ）。パスワードのないリンクは本文を見ない。
+   */
+  private def postDirectDownload(req: Request[IO], token: String): IO[Response[IO]] =
+    link(token).flatMap {
+      case None => err(ErrorCode.LinkNotFoundOrExpired)
+      case Some((sh, _)) if !grant(sh).canRead => err(ErrorCode.LinkDownloadNotAllowed)
+      case Some((sh, n)) => sh.passwordHash.fold(direct(req, n))(h =>
+          body[PasswordReq](req)(r => withPassword(req, sh.id, h, r.password)(direct(req, n)))
+        )
+    }
+
+  /** リンクの起点をそのままダウンロードさせる（フォルダは ZIP）。 */
+  private def direct(req: Request[IO], n: Node): IO[Response[IO]] =
+    if n.isDir then Serve.zip(files, List(n), n.name, actor.via)
+    else nodes.event(n, actor, EventKind.LinkDownloaded) *> Serve.node(req, files, n, true, actor.via)
 
   private def getPublicZip(req: Request[IO], token: String): IO[Response[IO]] =
     withLink(req, token, None) {

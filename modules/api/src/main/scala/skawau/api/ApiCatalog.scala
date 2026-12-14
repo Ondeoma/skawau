@@ -53,7 +53,11 @@ object ApiCatalog {
     Endpoint("DELETE", "/api/trash/{id}", "ごみ箱から完全に削除する"),
     Endpoint("DELETE", "/api/trash", "ごみ箱を空にする"),
     Endpoint("GET", "/api/sharees?q=", "共有の相手の候補（ユーザー・グループ）"),
-    Endpoint("GET", "/api/files/{id}/shares", "付いている共有（所有者）。公開リンクは url（画面）と downloadUrl（直接ダウンロード）"),
+    Endpoint(
+      "GET",
+      "/api/files/{id}/shares",
+      "付いている共有（所有者）。公開リンクは url（画面）と downloadUrl（直接ダウンロード。パスワードつきは POST で本文に {\"password\": \"...\"}）"
+    ),
     Endpoint(
       "POST",
       "/api/files/{id}/shares",
