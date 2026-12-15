@@ -65,7 +65,7 @@ object Store {
   def refresh(): Unit = if (me.v.isDefined) {
     lastSync = js.Date.now()
     tick := tick.v + 1
-    Api.unread().foreach(u => if (u != unread.v) unread := u)
+    Api.unread().foreach { u => if (u != unread.v) unread := u; sbirds.web.Badge.set(u.unread) }
     reloadMe()
   }
 
