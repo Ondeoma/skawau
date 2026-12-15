@@ -4,7 +4,7 @@ import cats.effect.*
 import org.http4s.*
 import org.http4s.headers.Authorization
 import sbirds.auth.Crypto
-import sbirds.http.{Csrf, HttpParts, SessionCookie}
+import sbirds.http.{Csrf, SessionAuthBase, SessionCookie}
 import skawau.auth.ApiKeys
 import skawau.core.*
 import skawau.db.*
@@ -13,45 +13,41 @@ import java.time.Instant
 import java.util.UUID
 
 /** 認証: Cookie のセッション、`Authorization: Bearer <APIキー>`、WebDAV は Basic（パスワードに APIキー）。 */
-final class SessionAuth(users: UserStore, cfg: ApiConfig) {
-
-  private val cookie = new SessionCookie(cfg.cookieName, cfg.cookieSecure, cfg.sessionTtl)
+final class SessionAuth(users: UserStore, cfg: ApiConfig)
+  extends SessionAuthBase[AuthSession](
+    new SessionCookie(cfg.cookieName, cfg.cookieSecure, cfg.sessionTtl),
+    ApiKeys.looksLike
+  ) {
 
   private def session(u: User, gs: List[Group], via: AuthVia = AuthVia.Session): AuthSession = {
     val admin = u.isAdmin || gs.exists(g => cfg.adminGroups.contains(g.name))
     AuthSession(u, gs, admin, via, isGuest = !admin && gs.exists(g => cfg.guestGroups.contains(g.name)))
   }
 
-  private def byKey(token: String, dav: Boolean, mcp: Boolean = false): IO[Option[AuthSession]] =
-    users.findKey(Crypto.sha256(token), Instant.now()).map(_.collect {
+  private def byKey(hash: Array[Byte], dav: Boolean, mcp: Boolean = false): IO[Option[AuthSession]] =
+    users.findKey(hash, Instant.now()).map(_.collect {
       // 外部のサービスとの連携で発行したキー（OAuth）は WebDAV には使えない
       case (u, gs, kid, scopes, oauth) if !(dav && oauth) =>
         session(u, gs, AuthVia.ApiKey(kid, scopes.flatMap(Scope.parse).toSet, dav, mcp))
     })
 
-  def fromRequest(req: Request[IO]): IO[Option[AuthSession]] =
-    bearer(req) match {
-      case Some(token) =>
-        // MCP のツールは REST API を内部で呼ぶ（その印のヘッダーで、変更履歴の経路を mcp にする）
-        byKey(
-          token,
-          dav = false,
-          mcp = req.pathInfo.renderString.startsWith("/mcp") ||
-            req.headers.get(org.typelevel.ci.CIString(McpHeader)).isDefined
-        )
-      case None =>
-        cookie.hash(req) match {
-          case None => IO.pure(None)
-          case Some(hash) =>
-            users.findSession(hash, Instant.now()).map(_.map((u, gs) => session(u, gs)))
-        }
-    }
+  /** Bearer の APIキー. MCP のツールは REST API を内部で呼ぶ（その印のヘッダーで、変更履歴の経路を mcp にする）. */
+  protected def findKey(hash: Array[Byte], req: Request[IO], now: Instant): IO[Option[AuthSession]] =
+    byKey(hash, dav = false, mcp = SessionAuthBase.mcp(req, McpHeader))
+
+  protected def findSession(hash: Array[Byte], now: Instant): IO[Option[AuthSession]] =
+    users.findSession(hash, now).map(_.map((u, gs) => session(u, gs)))
+
+  protected def sessionClaims(hash: Array[Byte]): IO[Option[String]] = users.sessionClaims(hash)
+
+  protected def deleteSession(hash: Array[Byte]): IO[Unit] = users.deleteSession(hash)
 
   /** WebDAV: Basic（ユーザー名は何でもよく、パスワードに APIキー）または Bearer。Cookie は使わない。 */
   def fromDav(req: Request[IO]): IO[Option[AuthSession]] =
     req.headers.get[Authorization] match {
-      case Some(Authorization(BasicCredentials(_, pass))) if ApiKeys.looksLike(pass) => byKey(pass, dav = true)
-      case _ => bearer(req).fold(IO.pure(None))(byKey(_, dav = true))
+      case Some(Authorization(BasicCredentials(_, pass))) if ApiKeys.looksLike(pass) =>
+        byKey(Crypto.sha256(pass), dav = true)
+      case _ => bearer(req).fold(IO.pure(None))(t => byKey(Crypto.sha256(t), dav = true))
     }
 
   /**
@@ -65,15 +61,7 @@ final class SessionAuth(users: UserStore, cfg: ApiConfig) {
   def sessionFor(userId: UUID): IO[Option[AuthSession]] =
     users.withGroups(userId).map(_.map((u, gs) => session(u, gs)))
 
-  private def bearer(req: Request[IO]): Option[String] = HttpParts.bearer(req).filter(ApiKeys.looksLike)
-
   /** claims: LoginResult.sessionClaims（開発用のログインでは None）. */
   def issue(user: User, claims: Option[String] = None): IO[ResponseCookie] =
     cookie.issue((hash, expires) => users.createSession(hash, user.id, expires, claims))
-
-  /** sbirds のアプリの表示名（ログインしたときにセッションに持った項目にある. API キーや開発用のログインでは空）. */
-  def appNames(req: Request[IO]): IO[Map[String, String]] = cookie.appNames(req)(users.sessionClaims)
-
-  /** セッションを消す. Cookie を消す指示を返す. */
-  def revoke(req: Request[IO]): IO[ResponseCookie] = cookie.revoke(req)(users.deleteSession)
 }

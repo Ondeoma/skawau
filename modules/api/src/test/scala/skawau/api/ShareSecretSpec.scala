@@ -5,7 +5,6 @@ import cats.effect.*
 import cats.syntax.all.*
 import doobie.implicits.*
 import doobie.postgres.implicits.*
-import munit.CatsEffectSuite
 import sbirds.http.SecretRewrap
 import skawau.auth.SecretBox
 import skawau.core.{Actor, User}
@@ -21,38 +20,15 @@ import javax.crypto.spec.{GCMParameterSpec, SecretKeySpec}
  * 公開リンクのトークンを平文で持たない（引くためのハッシュと、表示し直すための暗号文）.
  * TEST_DATABASE_URL がなければ飛ばす（例: jdbc:postgresql://localhost:54340/skawau_test）.
  */
-class ShareSecretSpec extends CatsEffectSuite {
-
-  private val cfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(
-      url,
-      sys.env.getOrElse("TEST_DATABASE_USER", "skawau"),
-      sys.env.getOrElse("TEST_DATABASE_PASSWORD", "skawau")
-    )
-  )
-
-  private val xaFixture = ResourceSuiteLocalFixture(
-    "xa",
-    cfg.fold(Resource.eval(IO.raiseError[doobie.Transactor[IO]](new RuntimeException("no db"))))(c =>
-      Resource.eval(Database.migrate(c)) *> Database.transactor(c)
-    )
-  )
-
-  override def munitFixtures = if cfg.isDefined then List(xaFixture) else Nil
+class ShareSecretSpec extends sbirds.testkit.DbSuite("skawau") {
 
   private val secret = "test-secret-0123456789abcdefghijk"
   private val box = SecretBox(secret)
 
   private final case class Env(xa: doobie.Transactor[IO], users: UserStore, nodes: NodeStore, shares: ShareStore)
 
-  private def withDb(name: String)(body: Env => IO[Unit]): Unit =
-    test(name) {
-      if cfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定"))
-      else {
-        val xa = xaFixture()
-        body(Env(xa, new UserStore(xa), new NodeStore(xa), new ShareStore(xa, box)))
-      }
-    }
+  private def withEnv(name: String)(body: Env => IO[Unit]): Unit =
+    withDb(name)(xa => body(Env(xa, new UserStore(xa), new NodeStore(xa), new ShareStore(xa, box))))
 
   /** 共有するフォルダ（所有者と、そのフォルダの ID）. */
   private def folder(e: Env): IO[(User, UUID)] =
@@ -76,7 +52,7 @@ class ShareSecretSpec extends CatsEffectSuite {
     sql"select token, token_hash, token_enc from share where id = $id"
       .query[(Option[String], Option[String], Option[String])].unique.transact(e.xa)
 
-  withDb("公開リンクのトークンは平文で持たず、ハッシュで引け、画面には表示し直せる") { e =>
+  withEnv("公開リンクのトークンは平文で持たず、ハッシュで引け、画面には表示し直せる") { e =>
     val token = UUID.randomUUID().toString
     for {
       f <- folder(e)
@@ -101,7 +77,7 @@ class ShareSecretSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("前の版の平文のトークン・v1 の暗号文を、起動のときの書き直しで移し、同じリンクとして使える") { e =>
+  withEnv("前の版の平文のトークン・v1 の暗号文を、起動のときの書き直しで移し、同じリンクとして使える") { e =>
     val (plain, old) = (UUID.randomUUID().toString, UUID.randomUUID().toString)
     val (plainId, oldId) = (UUID.randomUUID(), UUID.randomUUID())
     for {

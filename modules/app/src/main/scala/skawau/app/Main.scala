@@ -8,6 +8,7 @@ import doobie.implicits.*
 import org.http4s.*
 import org.http4s.ember.client.EmberClientBuilder
 import org.http4s.ember.server.EmberServerBuilder
+import sbirds.http.ServerTls.buildWithTls
 import skawau.api.*
 import sbirds.auth.{IdpDirectory, OidcClient, OidcConfig}
 import skawau.auth.SecretBox
@@ -163,7 +164,7 @@ object Main extends IOApp.Simple {
           .withShutdownTimeout(5.seconds)
           .withIdleTimeout(5.minutes)
           .withHttpApp(httpApp)
-          .build
+          .buildWithTls
         _ <- Resource.eval(sbirds.observe.Log.println(s"[skawau] listening on :${cfg.port} (${cfg.api.publicUrl})"))
       } yield ()).useForever
     } yield ()
@@ -277,15 +278,8 @@ object Main extends IOApp.Simple {
    * 画面（index.html）の CSP。スクリプトは同じオリジン・index.html に直接書いたもの（ハッシュ）・Document Server（api.js）・RUM だけ
    * （利用者が上げたファイルは text/plain で返すが、画面に差し込みが見つかったときに、上げたファイルを部品にさせないため）。
    */
-  private def spaCsp(indexHtml: String, office: Option[OfficeConfig]): String = {
-    val scripts =
-      ("'self'" :: Spa.inlineScriptHashes(indexHtml)) ++ office.flatMap(o => origin(o.url)) ++ RumRoutes.origin
-    s"$BaseCsp; script-src ${scripts.mkString(" ")}"
-  }
-
-  /** URL のオリジン（https://office.example.com）。 */
-  private def origin(url: String): Option[String] =
-    Uri.fromString(url).toOption.flatMap(u =>
-      (u.scheme, u.authority).mapN((sc, a) => s"${sc.value}://${a.renderString}")
-    )
+  private[app] def spaCsp(indexHtml: String,
+                          office: Option[OfficeConfig],
+                          rum: Option[String] = RumRoutes.origin): String =
+    Spa.scriptOnlyCsp(indexHtml, BaseCsp, office.flatMap(o => Spa.origin(o.url)).toList, rum)
 }

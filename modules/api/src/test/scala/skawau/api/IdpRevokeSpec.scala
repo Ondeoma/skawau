@@ -1,11 +1,9 @@
 package skawau.api
 
-import sbirds.db.*
 import cats.effect.*
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import munit.CatsEffectSuite
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.client.Client
@@ -28,24 +26,7 @@ import java.util.UUID
  * ログインしたセッションに持つ項目（ID トークンそのものは持たない）.
  * TEST_DATABASE_URL がなければ飛ばす（例: jdbc:postgresql://localhost:54340/skawau_test）.
  */
-class IdpRevokeSpec extends CatsEffectSuite {
-
-  private val cfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(
-      url,
-      sys.env.getOrElse("TEST_DATABASE_USER", "skawau"),
-      sys.env.getOrElse("TEST_DATABASE_PASSWORD", "skawau")
-    )
-  )
-
-  private val xaFixture = ResourceSuiteLocalFixture(
-    "xa",
-    cfg.fold(Resource.eval(IO.raiseError[doobie.Transactor[IO]](new RuntimeException("no db"))))(c =>
-      Resource.eval(Database.migrate(c)) *> Database.transactor(c)
-    )
-  )
-
-  override def munitFixtures = if cfg.isDefined then List(xaFixture) else Nil
+class IdpRevokeSpec extends sbirds.testkit.DbSuite("skawau") {
 
   private val apiCfg =
     ApiConfig(
@@ -60,13 +41,10 @@ class IdpRevokeSpec extends CatsEffectSuite {
 
   private final case class Who(user: User, cookie: String, key: String)
 
-  private def withDb(name: String)(body: Env => IO[Unit]): Unit =
-    test(name) {
-      if cfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定"))
-      else {
-        val users = new UserStore(xaFixture())
-        body(Env(users, new SessionAuth(users, apiCfg), new IdpUserEvents(users)))
-      }
+  private def withEnv(name: String)(body: Env => IO[Unit]): Unit =
+    withDb(name) { xa =>
+      val users = new UserStore(xa)
+      body(Env(users, new SessionAuth(users, apiCfg), new IdpUserEvents(users)))
     }
 
   /** ログインした人（画面のセッションと API キー）. */
@@ -91,7 +69,7 @@ class IdpRevokeSpec extends CatsEffectSuite {
   private def form(token: String) =
     Request[IO](Method.POST, uri"/auth/user-events").withEntity(UrlForm("user_update_token" -> token))
 
-  withDb("revoked でセッションが消え、API キー・WebDAV も断る。restored で戻り、管理者の disabled は残る") { e =>
+  withEnv("revoked でセッションが消え、API キー・WebDAV も断る。restored で戻り、管理者の disabled は残る") { e =>
     for {
       w <- login(e, "止める")
       _ <- (bySession(e, w), byKey(e, w), byDav(e, w)).tupled.map(r => assertEquals(r, (true, true, true)))
@@ -114,7 +92,7 @@ class IdpRevokeSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("IdP で止めた人は、共有の相手の候補・メールでの照会に出ない（戻すと出る）") { e =>
+  withEnv("IdP で止めた人は、共有の相手の候補・メールでの照会に出ない（戻すと出る）") { e =>
     val oauth = new skawau.db.OAuthStore(xaFixture())
     val name = s"候補${UUID.randomUUID().toString.take(8)}"
     val mail = s"$name@example.com".toLowerCase
@@ -136,7 +114,7 @@ class IdpRevokeSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("ログイン（upsert）で IdP で止めた印が外れる") { e =>
+  withEnv("ログイン（upsert）で IdP で止めた印が外れる") { e =>
     for {
       w <- login(e, "戻る")
       _ <- e.events.revoked(w.user.sub, "access_removed")
@@ -146,7 +124,7 @@ class IdpRevokeSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("/auth/user-events: 偽の JWT は 401、本文が無ければ 400、確かめた知らせで止める・戻す") { e =>
+  withEnv("/auth/user-events: 偽の JWT は 401、本文が無ければ 400、確かめた知らせで止める・戻す") { e =>
     for {
       oidc <- OidcClient.create(oidcCfg, Client.fromHttpApp(HttpApp.notFound[IO]))
       real = UserEventRoutes(oidc, e.events).orNotFound
@@ -165,7 +143,7 @@ class IdpRevokeSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("1 日 1 回の照らし合わせ: revoked の人を止め、active で戻す") { e =>
+  withEnv("1 日 1 回の照らし合わせ: revoked の人を止め、active で戻す") { e =>
     def directory(answer: String => Json) = new IdpDirectory(
       Client.fromHttpApp(HttpRoutes.of[IO] {
         case req @ POST -> Root / "api" / "directory" / "status" =>
@@ -194,7 +172,7 @@ class IdpRevokeSpec extends CatsEffectSuite {
     b64("""{"alg":"none"}""") + "." + b64(claims.noSpaces) + ".sig"
   }
 
-  withDb("セッションには ID トークンを持たず、要る項目だけを持つ. 前の版が持った ID トークンからもアプリの一覧を読む") { e =>
+  withEnv("セッションには ID トークンを持たず、要る項目だけを持つ. 前の版が持った ID トークンからもアプリの一覧を読む") { e =>
     val claims = Json.obj(
       "iss" -> "https://idp.example".asJson,
       "aud" -> "skawau".asJson,

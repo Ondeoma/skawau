@@ -6,47 +6,25 @@ import cats.effect.*
 import cats.syntax.all.*
 import doobie.implicits.*
 import doobie.postgres.implicits.*
-import munit.CatsEffectSuite
 import skawau.core.*
 import skawau.shared.Perm
 
 import java.util.UUID
 
 /** DB を使うテスト。TEST_DATABASE_URL がなければ飛ばす（例: jdbc:postgresql://localhost:54340/skawau_test）。 */
-class StoreSpec extends CatsEffectSuite {
-
-  private val cfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(
-      url,
-      sys.env.getOrElse("TEST_DATABASE_USER", "skawau"),
-      sys.env.getOrElse("TEST_DATABASE_PASSWORD", "skawau")
-    )
-  )
-
-  private val xaFixture = ResourceSuiteLocalFixture(
-    "xa",
-    cfg.fold(Resource.eval(IO.raiseError[doobie.Transactor[IO]](new RuntimeException("no db"))))(c =>
-      Resource.eval(Database.migrate(c)) *> Database.transactor(c)
-    )
-  )
-
-  override def munitFixtures = if cfg.isDefined then List(xaFixture) else Nil
+class StoreSpec extends sbirds.testkit.DbSuite("skawau") {
 
   private final case class Env(xa: doobie.Transactor[IO], users: UserStore, nodes: NodeStore, shares: ShareStore)
 
-  private def withDb(name: String)(body: Env => IO[Unit]): Unit =
-    test(name) {
-      if cfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定"))
-      else {
-        val xa = xaFixture()
-        body(Env(
-          xa,
-          new UserStore(xa),
-          new NodeStore(xa),
-          new ShareStore(xa, new sbirds.auth.SecretBox("test-secret-0123456789abcdefghijk", "skawau-secret-box:"))
-        ))
-      }
-    }
+  private def withEnv(name: String)(body: Env => IO[Unit]): Unit =
+    withDb(name)(xa =>
+      body(Env(
+        xa,
+        new UserStore(xa),
+        new NodeStore(xa),
+        new ShareStore(xa, new sbirds.auth.SecretBox("test-secret-0123456789abcdefghijk", "skawau-secret-box:"))
+      ))
+    )
 
   private def user(e: Env, name: String): IO[User] = e.users.upsert(s"test:${UUID.randomUUID()}", name, None, None)
   private def actor(u: User) = Actor(Some(u.id), "web")
@@ -54,7 +32,7 @@ class StoreSpec extends CatsEffectSuite {
     BlobInfo(s"files/${UUID.randomUUID()}", size, "text/plain", UUID.randomUUID().toString)
   private def ok[A](io: IO[Either[AppError, A]]): IO[A] = io.map(_.fold(e => fail(e.message), identity))
 
-  withDb("フォルダ・ファイルの作成、同じ名前は大文字小文字を区別せず拒否") { e =>
+  withEnv("フォルダ・ファイルの作成、同じ名前は大文字小文字を区別せず拒否") { e =>
     for {
       u <- user(e, "所有者")
       root <- e.nodes.root(u.id)
@@ -71,7 +49,7 @@ class StoreSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("共有の権限は祖先から引き継がれ、グループでも効く") { e =>
+  withEnv("共有の権限は祖先から引き継がれ、グループでも効く") { e =>
     for {
       a <- user(e, "共有する人")
       b <- user(e, "受け取る人")
@@ -102,7 +80,7 @@ class StoreSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("外部の人は自分の持ち物も見るだけで、共有されたものは共有の権限どおり") { e =>
+  withEnv("外部の人は自分の持ち物も見るだけで、共有されたものは共有の権限どおり") { e =>
     for {
       a <- user(e, "共有する人")
       g <- user(e, "外部の人")
@@ -120,7 +98,7 @@ class StoreSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("移動で子孫の祖先を付け替え、自分の中へは移せない") { e =>
+  withEnv("移動で子孫の祖先を付け替え、自分の中へは移せない") { e =>
     for {
       u <- user(e, "移動")
       root <- e.nodes.root(u.id)
@@ -137,7 +115,7 @@ class StoreSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("ごみ箱: 中身は見えなくなり、元の場所へ戻せる（同じ名前があれば別名）") { e =>
+  withEnv("ごみ箱: 中身は見えなくなり、元の場所へ戻せる（同じ名前があれば別名）") { e =>
     for {
       u <- user(e, "ごみ箱")
       root <- e.nodes.root(u.id)
@@ -156,7 +134,7 @@ class StoreSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("上書きで版が残り、古い版・完全に削除した中身は blob_trash に積まれる") { e =>
+  withEnv("上書きで版が残り、古い版・完全に削除した中身は blob_trash に積まれる") { e =>
     for {
       u <- user(e, "版")
       root <- e.nodes.root(u.id)
@@ -181,7 +159,7 @@ class StoreSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("登録したアイコンは IdP のアイコンで上書きせず、差し替えた前の画像は後で消す") { e =>
+  withEnv("登録したアイコンは IdP のアイコンで上書きせず、差し替えた前の画像は後で消す") { e =>
     val sub = s"test:${UUID.randomUUID()}"
     for {
       u <- e.users.upsert(sub, "アイコン", None, Some("https://idp.example/a.png"))
@@ -202,7 +180,7 @@ class StoreSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("IdP の利用者を先に登録すると共有の候補に出て、ログインしたときに同じ利用者になる") { e =>
+  withEnv("IdP の利用者を先に登録すると共有の候補に出て、ログインしたときに同じ利用者になる") { e =>
     val sub = s"test:${UUID.randomUUID()}"
     val name = s"先に登録${UUID.randomUUID().toString.take(8)}"
     for {
@@ -216,7 +194,7 @@ class StoreSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("所有者の違うフォルダへの移動: ごみ箱の中身は元の所有者に残り、共有は新しい所有者のものになる") { e =>
+  withEnv("所有者の違うフォルダへの移動: ごみ箱の中身は元の所有者に残り、共有は新しい所有者のものになる") { e =>
     for {
       a <- user(e, "渡す人")
       b <- user(e, "受け取る人")
@@ -250,7 +228,7 @@ class StoreSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("容量には以前の版も数え、名前を変えると Content-Type も変わる") { e =>
+  withEnv("容量には以前の版も数え、名前を変えると Content-Type も変わる") { e =>
     for {
       u <- user(e, "容量")
       root <- e.nodes.root(u.id)
@@ -264,7 +242,7 @@ class StoreSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("コピーはフォルダの中身ごと、新しい ID と祖先で作る") { e =>
+  withEnv("コピーはフォルダの中身ごと、新しい ID と祖先で作る") { e =>
     for {
       u <- user(e, "コピー")
       root <- e.nodes.root(u.id)
@@ -280,7 +258,7 @@ class StoreSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("名前の検索で % と _ は文字として扱う") { e =>
+  withEnv("名前の検索で % と _ は文字として扱う") { e =>
     for {
       u <- user(e, "検索")
       root <- e.nodes.root(u.id)
@@ -295,7 +273,7 @@ class StoreSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("変更の配信: 小さい番号の変更が後からコミットされても、すき間から読み直して知らせる相手と組で返す") { e =>
+  withEnv("変更の配信: 小さい番号の変更が後からコミットされても、すき間から読み直して知らせる相手と組で返す") { e =>
     val activity = new ActivityStore(e.xa)
     def insertEvent(owner: UUID) =
       sql"""insert into file_event (node_id, owner_id, lineage, via, kind, name)
@@ -330,7 +308,7 @@ class StoreSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("公開リンクは期限が切れると引けない。存在しない相手への共有は ShareTargetNotFound") { e =>
+  withEnv("公開リンクは期限が切れると引けない。存在しない相手への共有は ShareTargetNotFound") { e =>
     for {
       a <- user(e, "所有者")
       root <- e.nodes.root(a.id)
@@ -359,7 +337,7 @@ class StoreSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("ごみ箱の起点（中に入れ子で捨てたものは除く）・まとめて取る・子孫") { e =>
+  withEnv("ごみ箱の起点（中に入れ子で捨てたものは除く）・まとめて取る・子孫") { e =>
     for {
       u <- user(e, "所有者")
       root <- e.nodes.root(u.id)
@@ -381,7 +359,7 @@ class StoreSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("有効期限を過ぎたファイルはごみ箱へ移り、期限は外れる（延ばしたものは移らない）") { e =>
+  withEnv("有効期限を過ぎたファイルはごみ箱へ移り、期限は外れる（延ばしたものは移らない）") { e =>
     for {
       u <- user(e, "期限")
       root <- e.nodes.root(u.id)
