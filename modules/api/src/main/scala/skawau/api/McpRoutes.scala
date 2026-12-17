@@ -19,8 +19,13 @@ import skawau.shared.*
  * MCP（Model Context Protocol、Streamable HTTP の JSON 応答）。`POST /mcp` に APIキー（Bearer）で接続する。
  * どのツールも内部で REST API を同じキーで呼ぶので、権限・スコープ・変更履歴（経路 mcp）は REST API と同じになる。
  * 専用のツールがない操作も list_api_endpoints と call_api でできる（画面でできることはすべて）。
+ * sruru が OAuth で出したアクセストークンでも接続できる（oauth: リソースのメタデータと 401 の場所の知らせを出す）。
  */
-final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: String) extends Http4sDsl[IO] {
+final class McpRoutes(api: HttpRoutes[IO],
+                      sessions: SessionAuth,
+                      publicUrl: String,
+                      oauth: Option[McpServer.OAuthResource] = None)
+  extends Http4sDsl[IO] {
 
   // POST /mcp（JSON-RPC）と GET・DELETE /mcp（405）は sbirds.mcp.McpServer
   lazy val routes: HttpRoutes[IO] = McpServer.routes(host) <+> HttpRoutes.of[IO] {
@@ -585,7 +590,8 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
       // write_file の中身を本文で受けるので、/mcp だけ上限を大きくする
       maxBodyBytes = Some(BodyMax.Mcp),
       readOnlyDenied = "参照専用の APIキーでは変更できません",
-      hideDenied = false
+      hideDenied = false,
+      oauth = oauth
     )
     val tools = McpRoutes.this.tools
     def session(req: Request[IO], auth: Authorization) =

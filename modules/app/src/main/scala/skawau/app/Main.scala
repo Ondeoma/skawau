@@ -68,7 +68,9 @@ object Main extends IOApp.Simple {
         counter = new SharedCounter(xa)
         oidc <- Resource.eval(cfg.oidc.traverse(OidcClient.create(_, http)))
         blobs <- blobStore(cfg)
-        sess = new SessionAuth(users, cfg.api)
+        // MCP の OAuth（sruru が resource を指定されて出した JWT）. リソースの URL は sruru のアプリの「MCP のリソースの URL」と同じ値
+        mcpResource = cfg.api.publicUrl.stripSuffix("/") + "/mcp"
+        sess = new SessionAuth(users, cfg.api, oidc.map(new sbirds.auth.McpAccessTokens(_, mcpResource)))
         files = new FileService(nodes, users, blobs, cfg.api)
         office = new OfficeService(files, http, cfg.api)
         pushStore = new sbirds.push.PushStore(xa, Some(box))
@@ -130,9 +132,15 @@ object Main extends IOApp.Simple {
             new OAuthRoutes(new OAuthStore(xa), nodes, activity, sess, cfg.api).routes <+>
             RumRoutes.routes <+>
             new PushRoutes(pushStore, push, sess).routes
+        mcpOAuth = cfg.oidc.map(o =>
+          sbirds.mcp.McpServer.OAuthResource(mcpResource, o.issuer, List("skawau:read", "skawau:write"))
+        )
         // MCP のツールは REST API を内部で呼ぶ
-        all =
-          rateLimited(rest <+> new McpRoutes(rest, sess, cfg.api.publicUrl).routes, rate, cfg.publicUploadsPerMinute)
+        all = rateLimited(
+          rest <+> new McpRoutes(rest, sess, cfg.api.publicUrl, mcpOAuth).routes,
+          rate,
+          cfg.publicUploadsPerMinute
+        )
         // 画面（index.html）の CSP。スクリプトは同じオリジン・index.html に直接書いたもの・Document Server（api.js）・RUM だけ
         pageCsp <- Resource.eval(cfg.staticDir.flatTraverse(d =>
           Spa.indexHtml(d).attempt.map(_.toOption.map(spaCsp(_, cfg.api.office)))
