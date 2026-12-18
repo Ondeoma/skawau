@@ -96,6 +96,7 @@ def sideClass = Store.sideOpen.mapC(o => if (o) "side open" else "side")
     <RouterLink v-if="loggedIn" to="/notifications" class="icon bell">
       🔔<span v-if="hasUnread" class="dot">{{ unreadLabel }}</span>
     </RouterLink>
+    <AppSwitcher />
     <div v-if="loggedIn" class="me">
       <button class="ghost me-btn" @click="s.menu := !s.menu.v"><Avatar :user="Store.mePerson.v" :size="24" /><span class="hide-sp">{{ userName }}</span> ▾</button>
       <div v-if="s.menu" class="menu-bg" @click="s.menu := false"></div>
