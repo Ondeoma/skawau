@@ -15,7 +15,9 @@ import skawau.auth.SecretBox
 import skawau.core.Actor
 import skawau.db.*
 import sbirds.observe.{HttpClientTelemetry, HttpTelemetry, Metrics, RumRoutes, Telemetry}
-import sbirds.http.{Errors, Health, RateLimit, RateLimitConfig, SecurityHeaders, Spa, UserEventRoutes, UserReconciler}
+import sbirds.http.{
+  AvatarSync, Errors, Health, RateLimit, RateLimitConfig, SecurityHeaders, Spa, UserEventRoutes, UserReconciler
+}
 import sbirds.observe.Log
 import skawau.core.ErrorCode
 import sbirds.storage.S3Config
@@ -82,13 +84,16 @@ object Main extends IOApp.Simple {
         // IdP（sruru）で使えなくなった利用者を止める（知らせの受け口と、1 日 1 回の照らし合わせ. OIDC を使うときだけ）
         idpEvents = new IdpUserEvents(users)
         directory = new IdpDirectory(http, cfg.oidc)
+        // アイコンの sruru との連携（sruru のアプリの設定を 1 分ごとに読む. 切り替わったら登録したアイコンの表示の URL を書き換える）
+        avatarSync = new AvatarSync(directory)
         loops = List[IO[Unit]](
           feed.loop,
           blobLoop(nodes, blobs),
           trashLoop(nodes, lock, cfg),
           expiryLoop(nodes, lock),
           purgeLoop(users, activity, counter, lock),
-          Secrets.migrate(xa, lock, box)
+          Secrets.migrate(xa, lock, box),
+          avatarSync.poll()(on => users.applyAvatarSync(on).void)
         ) :+ UserReconciler.optional(oidc, http, lock, idpEvents)(users.oidcSubs)
         _ <- loops.traverse_(_.background)
         rest =
@@ -101,7 +106,7 @@ object Main extends IOApp.Simple {
           ) <+>
             UserEventRoutes.optional(oidc, idpEvents) <+>
             new AuthRoutes(oidc, users, activity, office, sess, cfg.api).routes <+>
-            new UserRoutes(users, nodes, activity, files, blobs, sess).routes <+>
+            new UserRoutes(users, nodes, activity, files, blobs, avatarSync, sess).routes <+>
             new OfficeRoutes(office, files, nodes, shares, sess).routes <+>
             new FileRoutes(files, nodes, shares, activity, users, sess, cfg.api).routes <+>
             new TrashRoutes(nodes, sess).routes <+>

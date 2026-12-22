@@ -93,7 +93,9 @@ final case class MeDto(
   /** sbirds のアプリの表示名（slug → 名前. sruru の ID トークンから. 自身は "_self"） */
   appNames: Map[String, String] = Map.empty,
   /** 外部の人（共有されたものだけを使う） */
-  isGuest: Boolean = false) derives Encoder.AsObject, Decoder
+  isGuest: Boolean = false,
+  /** アイコンを sruru と連携している（変えると sruru とほかのサービスのアイコンも変わる） */
+  avatarSynced: Boolean = false) derives Encoder.AsObject, Decoder
 
 final case class UpdateMeReq(name: Option[String]) derives Encoder.AsObject, Decoder
 

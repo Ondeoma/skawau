@@ -27,9 +27,12 @@ final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa) {
    * IdP で止めた印は外す（IdP がログインを許した＝使ってよいと判断したため. 管理者の disabled は変えない）。
    */
   def upsert(sub: String, name: String, email: Option[String], avatar: Option[String]): IO[User] = tx(
-    sql"""insert into app_user (id, sub, name, email, avatar_url, last_login_at) values (${UUID.randomUUID()}, $sub, $name, $email, $avatar, now())
+    sql"""insert into app_user (id, sub, name, email, avatar_url, idp_avatar_url, last_login_at)
+          values (${UUID.randomUUID()}, $sub, $name, $email, $avatar, $avatar, now())
           on conflict (sub) do update set name = excluded.name, email = excluded.email,
-            avatar_url = case when app_user.avatar_key is not null then app_user.avatar_url else excluded.avatar_url end,
+            avatar_url = case when app_user.avatar_key is not null and ${IdpAvatar.useLocal} then app_user.avatar_url
+                              else excluded.avatar_url end,
+            idp_avatar_url = excluded.idp_avatar_url,
             last_login_at = now(), idp_revoked_at = null, idp_revoked_reason = null
           returning id, sub, name, email, avatar_url, is_admin, disabled, quota_bytes""".query[User].unique
   )
@@ -161,14 +164,24 @@ final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa) {
   def avatarKey(id: UUID): IO[Option[String]] =
     tx(sql"select avatar_key from app_user where id = $id".query[Option[String]].option.map(_.flatten))
 
-  /** アイコンを登録する（key が None なら外す）。前の画像は blob_trash に積んで後で消す。 */
+  /** アイコンを登録する（key が None なら外し、IdP のアイコンに戻す）。前の画像は blob_trash に積んで後で消す。 */
   def setAvatar(id: UUID, key: Option[String], url: Option[String]): IO[Unit] = tx(
     for {
       old <- sql"select avatar_key from app_user where id = $id".query[Option[String]].option.map(_.flatten)
-      _ <- sql"update app_user set avatar_key = $key, avatar_url = $url where id = $id".update.run
+      _ <-
+        sql"update app_user set avatar_key = $key, avatar_url = coalesce($url, idp_avatar_url) where id = $id".update.run
       _ <- old.traverse_(k => sql"insert into blob_trash (key) values ($k) on conflict do nothing".update.run)
     } yield ()
   )
+
+  /**
+   * アイコンを sruru と連携しているあいだに上げ直した・外したとき: IdP のアイコンの URL に版を付け直す
+   * （sruru の URL は変わらず、ブラウザに数分控えられるため）. IdP の URL がまだ無い人はそのまま（次のログインで入る）.
+   */
+  def bustIdpAvatar(id: UUID, at: Instant): IO[Unit] = tx(IdpAvatar.Copied.bust(id, at)).void
+
+  /** アイコンの sruru との連携の切り替え（AvatarSync.poll の onChange. 中身は IdpAvatar.Copied.apply）. */
+  def applyAvatarSync(on: Boolean): IO[Int] = tx(IdpAvatar.Copied.apply(on))
 
   def updateMe(id: UUID, name: Option[String]): IO[Unit] =
     name.map(_.trim).filter(_.nonEmpty).traverse_(v => tx(sql"update app_user set name = $v where id = $id".update.run))

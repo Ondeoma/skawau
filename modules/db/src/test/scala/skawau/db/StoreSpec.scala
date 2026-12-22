@@ -180,6 +180,45 @@ class StoreSpec extends sbirds.testkit.DbSuite("skawau") {
     } yield ()
   }
 
+  withEnv("アイコンを sruru と連携しているあいだは IdP のアイコンを出し、OFF に戻すと登録したアイコンに戻る") { e =>
+    val sub = s"test:${UUID.randomUUID()}"
+    val local = (id: UUID) => s"/api/users/$id/avatar?v="
+    def url(id: UUID) = e.users.find(id).map(_.flatMap(_.avatarUrl))
+    (for {
+      u <- e.users.upsert(sub, "連携", None, Some("https://idp.example/a.png"))
+      _ <- e.users.setAvatar(u.id, Some("avatars/k1"), Some(s"${local(u.id)}1"))
+      // ON: 登録したアイコンの人も IdP のアイコンにする（何度動かしても同じ）
+      _ <- IO(IdpAvatar.set(true))
+      _ <- e.users.applyAvatarSync(true)
+      n <- e.users.applyAvatarSync(true)
+      _ = assertEquals(n, 0)
+      a <- url(u.id)
+      _ = assertEquals(a, Some("https://idp.example/a.png"))
+      // 連携中のログインは IdP の値を入れる
+      u2 <- e.users.upsert(sub, "連携", None, Some("https://idp.example/b.png"))
+      _ = assertEquals(u2.avatarUrl, Some("https://idp.example/b.png"))
+      // 連携中に上げ直すと版を付け直す. 登録したアイコン（キー）はそのまま
+      _ <- e.users.bustIdpAvatar(u.id, java.time.Instant.ofEpochSecond(42))
+      b <- url(u.id)
+      _ = assertEquals(b, Some("https://idp.example/b.png?v=42"))
+      key <- e.users.avatarKey(u.id)
+      _ = assertEquals(key, Some("avatars/k1"))
+      // OFF: 登録したアイコンに戻す（何度動かしても同じ）
+      _ <- IO(IdpAvatar.set(false))
+      _ <- e.users.applyAvatarSync(false)
+      m <- e.users.applyAvatarSync(false)
+      _ = assertEquals(m, 0)
+      c <- url(u.id)
+      _ = assert(c.exists(_.startsWith(local(u.id))), c)
+      // OFF のログインは登録したアイコンのまま. 外すと IdP のアイコンに戻る
+      u3 <- e.users.upsert(sub, "連携", None, Some("https://idp.example/c.png"))
+      _ = assertEquals(u3.avatarUrl, c)
+      _ <- e.users.setAvatar(u.id, None, None)
+      d <- url(u.id)
+      _ = assertEquals(d, Some("https://idp.example/c.png"))
+    } yield ()).guarantee(IO(IdpAvatar.set(false)))
+  }
+
   withEnv("IdP の利用者を先に登録すると共有の候補に出て、ログインしたときに同じ利用者になる") { e =>
     val sub = s"test:${UUID.randomUUID()}"
     val name = s"先に登録${UUID.randomUUID().toString.take(8)}"
