@@ -9,7 +9,7 @@ import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.Http4sDsl
 import org.http4s.headers.Authorization
-import sbirds.mcp.{McpCaller, McpServer, McpTool}
+import sbirds.mcp.{McpCaller, McpServer, McpTool, McpUploads}
 import sbirds.mcp.McpSchema.*
 import sbirds.http.Errors
 import skawau.core.*
@@ -24,11 +24,13 @@ import skawau.shared.*
 final class McpRoutes(api: HttpRoutes[IO],
                       sessions: SessionAuth,
                       publicUrl: String,
+                      uploadKeys: McpUploads.Keys,
+                      maxUploadBytes: Long,
                       oauth: Option[McpServer.OAuthResource] = None)
   extends Http4sDsl[IO] {
 
   // POST /mcp（JSON-RPC）と GET・DELETE /mcp（405）は sbirds.mcp.McpServer
-  lazy val routes: HttpRoutes[IO] = McpServer.routes(host) <+> HttpRoutes.of[IO] {
+  lazy val routes: HttpRoutes[IO] = McpServer.routes(host) <+> uploads.routes <+> HttpRoutes.of[IO] {
     case GET -> Root / "api" / "endpoints" => getApiEndpoints()
   }
 
@@ -67,6 +69,13 @@ final class McpRoutes(api: HttpRoutes[IO],
       call(Method.PUT, uri, Some(Json.fromString(text)))
   }
 
+  /** ファイルを上げる（base64 か、券で受ける口 PUT /mcp/uploads）. REST は本文がファイルの中身そのもの. */
+  private val uploads =
+    new McpUploads(api, s"$base/mcp/uploads", uploadKeys, maxUploadBytes, List(McpHeader -> "1"))((_, n) => saved(n))
+
+  private def saved(n: Json): String =
+    s"「${s(n, "name")}」を保存しました（版 ${n.hcursor.get[Int]("version").getOrElse(1)}） id=${s(n, "id")} ${urlOf(n)}"
+
   // ------------------------------------------------------------------ ツール
 
   private type Result = McpTool.Result
@@ -76,6 +85,13 @@ final class McpRoutes(api: HttpRoutes[IO],
   private def path(segments: String*): Uri = McpCaller.path(segments*)
 
   private val fileArg = "ファイル・フォルダの ID、または自分のルートからのパス（/資料/2026/報告.docx）"
+
+  /** フォルダ id に name で上げる REST の URL（overwrite・expires は引数から）. */
+  private def uploadUri(id: String, name: String, a: ACursor): Uri = {
+    val uri = path("api", "files", id, "upload").withQueryParam("name", name)
+    val u1 = opt(a, "expires").fold(uri)(uri.withQueryParam("expires", _))
+    if a.get[Boolean]("overwrite").getOrElse(false) then u1.withQueryParam("conflict", "overwrite") else u1
+  }
 
   private val ExpiresHelp =
     "有効期限（過ぎると自動でごみ箱へ移る）。2026-12-31T18:00:00+09:00 のような日時か、30m・12h・7d のような今からの長さ"
@@ -259,16 +275,27 @@ final class McpRoutes(api: HttpRoutes[IO],
         ).tupled.withArgs {
           (folder, name, content) =>
             onFile(call, folder) { id =>
-              val uri = path("api", "files", id, "upload").withQueryParam("name", name)
-              val u1 = opt(a, "expires").fold(uri)(uri.withQueryParam("expires", _))
-              val u2 = if a.get[Boolean]("overwrite").getOrElse(false) then
-                u1.withQueryParam("conflict", "overwrite")
-              else u1
-              call.putText(u2, content).map(_.map(n =>
-                s"「${s(n, "name")}」を保存しました（版 ${n.hcursor.get[Int]("version").getOrElse(1)}） id=${s(n, "id")} ${urlOf(n)}"
-              ))
+              call.putText(uploadUri(id, name, a), content).map(_.map(saved))
             }
         }
+    },
+
+    Tool(
+      "upload_file",
+      "ファイルをアップロードする（画像・PDF・Office 文書など、どの種類でも）。" + McpUploads.Help + "テキストを書くだけなら write_file。",
+      schema(
+        List("folder", "name"),
+        (("folder" -> str("置くフォルダ（" + fileArg + "）")) :: McpUploads.props :::
+          List("overwrite" -> bool("同じ名前があれば置き換える（既定 false: エラー）"), "expires" -> str(ExpiresHelp)))*
+      ),
+      readOnly = false
+    ) {
+      (call, a) =>
+        (need(a, "folder"), need(a, "name")).tupled.withArgs((folder, name) =>
+          onFile(call, folder)(id =>
+            uploads.run(call, a, McpUploads.Target.raw(uploadUri(id, McpCaller.baseName(name), a)))
+          )
+        )
     },
 
     Tool(

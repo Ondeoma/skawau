@@ -137,12 +137,13 @@ object Main extends IOApp.Simple {
             new OAuthRoutes(new OAuthStore(xa), nodes, activity, sess, cfg.api).routes <+>
             RumRoutes.routes <+>
             new PushRoutes(pushStore, push, sess).routes
+        uploadKeys = sbirds.mcp.McpUploads.Keys.of(box.encrypt, box.decrypt)
         mcpOAuth = cfg.oidc.map(o =>
           sbirds.mcp.McpServer.OAuthResource(mcpResource, o.issuer, List("skawau:read", "skawau:write"))
         )
         // MCP のツールは REST API を内部で呼ぶ
         all = rateLimited(
-          rest <+> new McpRoutes(rest, sess, cfg.api.publicUrl, mcpOAuth).routes,
+          rest <+> new McpRoutes(rest, sess, cfg.api.publicUrl, uploadKeys, cfg.api.maxUploadBytes, mcpOAuth).routes,
           rate,
           cfg.publicUploadsPerMinute
         )
