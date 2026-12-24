@@ -2,7 +2,6 @@
 import skawau.web.*
 import skawau.shared.*
 
-import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 import scala.scalajs.js
 
 // 有効期限のダイアログ（Store.expiryFor のファイル）: 日時を選んで設定する. 過ぎると自動でごみ箱へ移る.
@@ -50,7 +49,7 @@ def minValue: String = after(1)
     <p class="muted small">選んだ日時を過ぎると、自動でごみ箱へ移ります（ごみ箱からは元に戻せます）。今の有効期限: {{ current }}</p>
     <div class="row when">
       <span>日時</span>
-      <input type="datetime-local" :min="minValue" :value="s.value" @input="s.value := Dom.value(event)">
+      <input type="datetime-local" :min="minValue" :value="s.value" @input="s.value := event.value">
     </div>
     <div class="row quick">
       <button class="small" @click="s.value := after(60)">1時間後</button>

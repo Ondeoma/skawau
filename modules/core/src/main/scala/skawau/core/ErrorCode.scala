@@ -27,6 +27,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case TooManyRequests extends ErrorCode("SKAWAU-1018", 429, "短い時間に要求が多すぎます。しばらく待ってからもう一度試してください")
   case TextTooLong extends ErrorCode("SKAWAU-1019", 400, "長すぎます")
   case TooManyItems extends ErrorCode("SKAWAU-1020", 400, "一度に扱える数を超えています")
+  case TooManyStreams extends ErrorCode("SKAWAU-1022", 429, "同時に開いている画面が多すぎます")
   case DavReadOnly extends ErrorCode("SKAWAU-1021", 403, "このアプリパスワードは参照専用です")
   case NodeNotFound extends ErrorCode("SKAWAU-2001", 404, "ファイルまたはフォルダが見つかりません")
   case FileNotFound extends ErrorCode("SKAWAU-2002", 404, "ファイルが見つかりません")

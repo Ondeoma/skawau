@@ -142,7 +142,7 @@ skea・skiwi・skaka（Web 会議）とは OAuth で連携します（8章）。
 ## 8. API・MCP
 
 - REST API は画面が使うものと同じ。`Authorization: Bearer <APIキー>` で呼ぶ（一覧は `GET /api/endpoints`、MCP の `list_api_endpoints` と同じ表 `ApiCatalog`）。
-- MCP は `POST /mcp`（Streamable HTTP、JSON 応答、JSON-RPC のバッチ可）。APIキー（Bearer）だけを受け付ける。
+- MCP は `POST /mcp`（Streamable HTTP、JSON 応答、JSON-RPC のバッチ可）。APIキー（Bearer）か、sruru が MCP 用に出したアクセストークン（OAuth）を受け付ける。
   専用のツール（list_folder・read_file・write_file・move・share など）と、「ユーザーができることはすべて」を保証する `list_api_endpoints`・`call_api` を持つ。
 - どのツールも内部で REST API を同じキーで呼ぶ（`X-Skawau-Mcp` ヘッダーを付ける）ので、権限・スコープ・監査は REST API と同じになり、変更履歴の経路は `mcp` になる。
 - `read_file` は docx・xlsx・pptx から文字だけを取り出す（`OfficeText`。DOCTYPE を拒否して XXE を防ぎ、部品の大きさに上限を設ける）。

@@ -78,8 +78,8 @@ object Main extends IOApp.Simple {
         pushStore = new sbirds.push.PushStore(xa, Some(box))
         push <- Resource.eval(sbirds.push.PushService.create(pushStore, http, cfg.api.publicUrl, "skawau"))
         notifier = new Notifier(activity, Some(push))
-        topic <- Resource.eval(fs2.concurrent.Topic[IO, FeedItem])
-        feed = new EventFeed(activity, topic)
+        hub <- Resource.eval(sbirds.http.FeedHub[FeedItem]())
+        feed = new EventFeed(activity, hub)
         _ <- Resource.eval(startupNotes(cfg))
         // IdP（sruru）で使えなくなった利用者を止める（知らせの受け口と、1 日 1 回の照らし合わせ. OIDC を使うときだけ）
         idpEvents = new IdpUserEvents(users)

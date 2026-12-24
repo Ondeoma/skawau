@@ -1,12 +1,10 @@
 package skawau.web
 
 import io.github.ondeoma.scalactive.components.ComponentManager.*
-import org.scalajs.dom
 import skawau.shared.*
 
 import java.util.UUID
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
-import scala.scalajs.js
 
 /** プレビューで開いているファイル（同じフォルダの中で前後に送れる）. token は公開リンクで開いたとき. */
 final case class PreviewReq(items: List[NodeDto], index: Int, token: Option[String] = None) {
@@ -51,51 +49,23 @@ object Store {
 
   // ---------------------------------------------------------------- 自動同期（SSE）
 
-  private var stream: Option[dom.EventSource] = None
-  private var pending: Option[Int] = None
-  private var lastSync = 0.0
-
-  /** 知らせが続けて届いてもまとめて1回だけ取り直す. */
-  private def soon(): Unit =
-    if (pending.isEmpty) pending = Some(dom.window.setTimeout(() => { pending = None; refresh() }, 300))
-
-  private def live: Boolean = stream.exists(_.readyState == dom.EventSource.OPEN)
+  private val live = new sbirds.web.LiveStream(
+    () => Option.when(me.v.isDefined)("/api/stream"),
+    () => refresh()
+  )
 
   /** 表示中の一覧・通知の件数・容量を取り直す. */
   def refresh(): Unit = if (me.v.isDefined) {
-    lastSync = js.Date.now()
     tick := tick.v + 1
     Api.unread().foreach { u => if (u != unread.v) unread := u; sbirds.web.Badge.set(u.unread) }
     reloadMe()
   }
 
   /** 自分の操作の直後. */
-  def changed(): Unit = soon()
+  def changed(): Unit = live.soon()
 
-  def connect(): Unit = if (me.v.isDefined && stream.isEmpty) {
-    val es = new dom.EventSource("/api/stream")
-    es.addEventListener("change", (_: dom.MessageEvent) => soon())
-    es.addEventListener("notify", (_: dom.MessageEvent) => soon())
-    // つなぎ直したとき（ノードの切り替わりなど）は、切れていた間の変更を取り直す
-    es.addEventListener("open", (_: dom.Event) => soon())
-    stream = Some(es)
-  }
+  def connect(): Unit = live.connect()
 
-  def startSync(): Unit = {
-    // SSE でつながっている間は、念のため60秒ごとにだけ確認する
-    dom.window.setInterval(
-      () => {
-        // サーバーに断られて（503・429 など）ブラウザがつなぎ直すのをやめた SSE は、作り直す
-        if (stream.exists(_.readyState == dom.EventSource.CLOSED)) { stream = None; connect() }
-        if (dom.document.visibilityState.toString == "visible" && (!live || js.Date.now() - lastSync > 60000))
-          refresh()
-      },
-      15000
-    )
-    dom.document.addEventListener(
-      "visibilitychange",
-      (_: dom.Event) => if (dom.document.visibilityState.toString == "visible") refresh()
-    )
-  }
+  def startSync(): Unit = live.start()
 
 }

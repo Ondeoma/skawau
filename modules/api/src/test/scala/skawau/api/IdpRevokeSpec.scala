@@ -17,7 +17,6 @@ import skawau.core.User
 import skawau.db.UserStore
 
 import doobie.implicits.*
-import doobie.postgres.implicits.*
 
 import java.util.UUID
 

@@ -89,7 +89,7 @@ def newPermChip(s: State, v: String) = Ui.active(s.perm, v, "chip")
     <h2>{{ title }}</h2>
     <h3>ユーザー・グループ</h3>
     <div class="row">
-      <input type="search" class="grow" :value="s.q" @input="search(s, Dom.value(event))" placeholder="名前・メール・グループで探す">
+      <input type="search" class="grow" :value="s.q" @input="search(s, event.value)" placeholder="名前・メール・グループで探す">
       <span class="chips">
         <button :class="newPermChip(s, Perm.View)" @click="s.perm := Perm.View">閲覧のみ</button>
         <button :class="newPermChip(s, Perm.Edit)" @click="s.perm := Perm.Edit">編集可</button>
@@ -111,7 +111,7 @@ def newPermChip(s: State, v: String) = Ui.active(s.perm, v, "chip")
           <button v-for="o in permOptions(sh)" :class="chip(sh.permission, o._1)" @click="update(s, sh, UpdateShareReq(Some(o._1), None, None, None))">{{ o._2 }}</button>
         </span>
         <input type="date" :value='sh.expiresAt.getOrElse("")' title="期限（空なら無期限）"
-          @change="update(s, sh, UpdateShareReq(None, None, Some(Dom.value(event)), None))">
+          @change="update(s, sh, UpdateShareReq(None, None, Some(event.value), None))">
         <button class="ghost small danger" title="解除" @click="remove(s, sh)">✕</button>
       </div>
     </div>
@@ -133,7 +133,7 @@ def newPermChip(s: State, v: String) = Ui.active(s.perm, v, "chip")
         <span class="chips">
           <button v-for="o in permOptions(sh)" :class="chip(sh.permission, o._1)" @click="update(s, sh, UpdateShareReq(Some(o._1), None, None, None))">{{ o._2 }}</button>
         </span>
-        <label>期限 <input type="date" :value='sh.expiresAt.getOrElse("")' @change="update(s, sh, UpdateShareReq(None, None, Some(Dom.value(event)), None))"></label>
+        <label>期限 <input type="date" :value='sh.expiresAt.getOrElse("")' @change="update(s, sh, UpdateShareReq(None, None, Some(event.value), None))"></label>
         <button v-if="!sh.hasPassword" class="small" @click="setPassword(s, sh)">🔒 パスワードを設定</button>
         <button v-if="sh.hasPassword" class="small" @click='update(s, sh, UpdateShareReq(None, Some(""), None, None), "パスワードを外しました")'>🔓 パスワードを外す</button>
         <a href="#" @click.prevent="setLabel(s, sh)">{{ sh.label.getOrElse("名前を付ける") }}</a>

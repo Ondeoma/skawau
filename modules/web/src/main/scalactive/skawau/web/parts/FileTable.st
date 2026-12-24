@@ -112,7 +112,7 @@ def ownerNote(n: NodeDto): String = if (Store.myId.contains(n.owner.id)) "" else
       <table class="list files">
         <thead>
           <tr>
-            <th class="ck"><input type="checkbox" :checked="allChecked(props)" @change="toggleAll(props, Dom.checked(event))"></th>
+            <th class="ck"><input type="checkbox" :checked="allChecked(props)" @change="toggleAll(props, event.checked)"></th>
             <th class="sortable" @click='sortBy(s, "name")'>名前{{ arrow(s, "name") }}</th>
             <th v-if="props.showPath" class="hide-sp">場所</th>
             <th class="sortable num hide-sp" @click='sortBy(s, "size")'>サイズ{{ arrow(s, "size") }}</th>
@@ -124,7 +124,7 @@ def ownerNote(n: NodeDto): String = if (Store.myId.contains(n.owner.id)) "" else
           <tr v-for="r in sorted(s, props)" :key="r.node.id" :class="rowClass(s, props, r.node)" :draggable="drag(props)"
               @dragstart="dragStart(props, r.node, event)" @dragover="dragOver(s, props, r.node, event)" @dragleave="dragLeave(s, r.node)"
               @drop="drop(s, props, r.node, event)" @contextmenu="openMenu(s, r.node, event)" @dblclick="props.onOpen(r.node)">
-            <td class="ck" @click="Dom.stop(event)"><input type="checkbox" :checked="isSel(props, r.node.id)" @change="toggle(props, r.node.id, Dom.checked(event))"></td>
+            <td class="ck" @click="Dom.stop(event)"><input type="checkbox" :checked="isSel(props, r.node.id)" @change="toggle(props, r.node.id, event.checked)"></td>
             <td>
               <div class="fname">
                 <span class="ficon">{{ FileOps.icon(r.node) }}</span>
@@ -152,7 +152,7 @@ def ownerNote(n: NodeDto): String = if (Store.myId.contains(n.owner.id)) "" else
         <div v-for="r in sorted(s, props)" :key="r.node.id" :class="tileClass(props, r.node)" :draggable="drag(props)"
              @dragstart="dragStart(props, r.node, event)" @dragover="dragOver(s, props, r.node, event)" @dragleave="dragLeave(s, r.node)"
              @drop="drop(s, props, r.node, event)" @contextmenu="openMenu(s, r.node, event)" @click="props.onOpen(r.node)">
-          <input class="tcheck" type="checkbox" :checked="isSel(props, r.node.id)" @click="Dom.stop(event)" @change="toggle(props, r.node.id, Dom.checked(event))">
+          <input class="tcheck" type="checkbox" :checked="isSel(props, r.node.id)" @click="Dom.stop(event)" @change="toggle(props, r.node.id, event.checked)">
           <div class="thumb">
             <img v-if="hasThumb(props, r.node)" :src="thumbOf(props, r.node)" alt="" loading="lazy">
             <template v-else>{{ FileOps.icon(r.node) }}</template>
