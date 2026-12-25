@@ -152,7 +152,7 @@ def sideClass = Store.sideOpen.mapC(o => if (o) "side open" else "side")
 .spacer { flex: 1; }
 .icon { font-size: 1.1rem; padding: .2rem .4rem; border-radius: 7px; color: var(--fg); position: relative; }
 .icon:hover { background: var(--hover); text-decoration: none; }
-.dot { position: absolute; top: -4px; right: -6px; background: var(--danger); color: #fff; border-radius: 999px; font-size: .62rem; padding: 0 .35rem; line-height: 1.4; }
+.dot { position: absolute; top: -4px; right: -6px; background: var(--danger); color: var(--on-accent); border-radius: 999px; font-size: .62rem; padding: 0 .35rem; line-height: 1.4; }
 .me { position: relative; }
 .menu { position: absolute; right: 0; top: 2.4rem; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--shadow);
   min-width: 200px; padding: .3rem; display: flex; flex-direction: column; z-index: 200; }
