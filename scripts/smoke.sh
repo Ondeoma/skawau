@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # API を一通り確かめる（開発用のログインが有効なサーバーに対して）。例: scripts/smoke.sh http://localhost:8092
 set -euo pipefail
+# パイプで受けて探す. grep -q は途中で読むのをやめ、pipefail のもとで前のコマンドが書き込みに失敗することがあるので使わない
+has() { grep "$@" >/dev/null; }
 BASE=${1:-http://localhost:8092}
 # sbirds-lib の CSRF は、Cookie 付きで出どころのヘッダーが無い POST を断る. 画面からの要求と同じく Sec-Fetch-Site を付ける
 curl() { command curl -H 'Sec-Fetch-Site: same-origin' "$@"; }
@@ -75,11 +77,11 @@ N=$(curl -sS -b "$L" "$BASE/api/public/$LINK/folder" | j "len(d['items'])")
 code=$(curl -sS -b "$L" -o /dev/null -w '%{http_code}' -T "$WORK/hello.txt" "$BASE/api/public/$LINK/upload?name=x.txt")
 [ "$code" = 403 ] && ok "閲覧のリンクではアップロードできない" || ng "リンクのアップロード $code"
 curl -sS -b "$L" -o "$WORK/l.zip" "$BASE/api/public/$LINK/zip"
-python3 -c "import zipfile,sys; print(len(zipfile.ZipFile(sys.argv[1]).namelist()))" "$WORK/l.zip" | grep -qv '^0$' && ok "フォルダを ZIP でダウンロード"
+python3 -c "import zipfile,sys; print(len(zipfile.ZipFile(sys.argv[1]).namelist()))" "$WORK/l.zip" | has -v '^0$' && ok "フォルダを ZIP でダウンロード"
 
 echo "移動・コピー・ごみ箱"
 C=$(call "$A" -H 'Content-Type: application/json' -d "{\"ids\":[\"$F\"],\"targetId\":\"$SUB\",\"copy\":true}" "$BASE/api/files/transfer" | j "d['done'][0]['id']")
-call "$A" -H 'Content-Type: application/json' -d "{\"ids\":[\"$C\"],\"targetId\":\"$DIR\",\"copy\":false,\"conflict\":\"rename\"}" "$BASE/api/files/transfer" | j "d['done'][0]['name']" | grep -q 'hello (2).txt' && ok "コピーして、同じ名前は (2) にして移動"
+call "$A" -H 'Content-Type: application/json' -d "{\"ids\":[\"$C\"],\"targetId\":\"$DIR\",\"copy\":false,\"conflict\":\"rename\"}" "$BASE/api/files/transfer" | j "d['done'][0]['name']" | has 'hello (2).txt' && ok "コピーして、同じ名前は (2) にして移動"
 call "$A" -H 'Content-Type: application/json' -d "{\"ids\":[\"$C\"]}" "$BASE/api/files/delete" >/dev/null
 [ "$(call "$A" "$BASE/api/trash" | j "any(t['id']=='$C' for t in d)")" = True ] && ok "ごみ箱に入る" || ng "ごみ箱"
 call "$A" -X POST "$BASE/api/trash/$C/restore" >/dev/null
@@ -91,11 +93,11 @@ echo "WebDAV"
 KEY=$(call "$A" -H 'Content-Type: application/json' -d '{"name":"smoke","scopes":["read","write"]}' "$BASE/api/me/api-keys" | j "d['key']")
 code=$(curl -sS -o "$WORK/pf.xml" -w '%{http_code}' -u "x:$KEY" -X PROPFIND -H 'Depth: 1' "$BASE/dav/")
 [ "$code" = 207 ] && ok "PROPFIND" || ng "PROPFIND $code"
-curl -sS -u "x:$KEY" -X MKCOL "$BASE/dav/dav-test-$$" -o /dev/null -w '%{http_code}' | grep -q 201 && ok "MKCOL"
-curl -sS -u "x:$KEY" -T "$WORK/hello.txt" "$BASE/dav/dav-test-$$/%E3%81%82.txt" -o /dev/null -w '%{http_code}' | grep -q 201 && ok "PUT（日本語の名前）"
+curl -sS -u "x:$KEY" -X MKCOL "$BASE/dav/dav-test-$$" -o /dev/null -w '%{http_code}' | has 201 && ok "MKCOL"
+curl -sS -u "x:$KEY" -T "$WORK/hello.txt" "$BASE/dav/dav-test-$$/%E3%81%82.txt" -o /dev/null -w '%{http_code}' | has 201 && ok "PUT（日本語の名前）"
 [ "$(curl -sS -u "x:$KEY" "$BASE/dav/dav-test-$$/%E3%81%82.txt")" = "こんにちは 2" ] && ok "GET" || ng "GET"
-curl -sS -u "x:$KEY" -X MOVE -H "Destination: $BASE/dav/dav-test-$$/moved.txt" "$BASE/dav/dav-test-$$/%E3%81%82.txt" -o /dev/null -w '%{http_code}' | grep -q 201 && ok "MOVE"
-curl -sS -u "x:$KEY" -X DELETE "$BASE/dav/dav-test-$$" -o /dev/null -w '%{http_code}' | grep -q 204 && ok "DELETE（ごみ箱へ）"
+curl -sS -u "x:$KEY" -X MOVE -H "Destination: $BASE/dav/dav-test-$$/moved.txt" "$BASE/dav/dav-test-$$/%E3%81%82.txt" -o /dev/null -w '%{http_code}' | has 201 && ok "MOVE"
+curl -sS -u "x:$KEY" -X DELETE "$BASE/dav/dav-test-$$" -o /dev/null -w '%{http_code}' | has 204 && ok "DELETE（ごみ箱へ）"
 code=$(curl -sS -o /dev/null -w '%{http_code}' -u "x:wrong" -X PROPFIND "$BASE/dav/")
 [ "$code" = 401 ] && ok "間違ったパスワードは 401" || ng "認証 $code"
 
@@ -109,7 +111,7 @@ code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/oauth/authorize?response_t
 [ "$code" = 400 ] && ok "不正な client_id はリダイレクトしない" || ng "不正な client $code"
 PAGE=$(call "$A" "$BASE/oauth/authorize?$Q")
 CSRF=$(echo "$PAGE" | python3 -c "import sys,re; print(re.search(r'name=\"csrf\" value=\"([^\"]+)', sys.stdin.read()).group(1))")
-echo "$PAGE" | grep -q "ファイル名を読み取ります" && ok "許可の画面"
+echo "$PAGE" | has "ファイル名を読み取ります" && ok "許可の画面"
 LOC=$(call "$A" -o /dev/null -w '%{redirect_url}' --data-urlencode "csrf=$CSRF" --data-urlencode "decision=allow" --data-urlencode "client_id=$CID" \
   --data-urlencode "redirect_uri=$CB" --data-urlencode "state=st1" --data-urlencode "code_challenge=$CH" --data-urlencode "code_challenge_method=S256" \
   --data-urlencode "response_type=code" --data-urlencode "scope=read" "$BASE/oauth/authorize")
@@ -120,7 +122,7 @@ ok "トークンの発行"
 code=$(curl -sS -o /dev/null -w '%{http_code}' -u "$CID:$CSEC" -d grant_type=authorization_code --data-urlencode "code=$OCODE" --data-urlencode "redirect_uri=$CB" --data-urlencode "code_verifier=$VER" "$BASE/oauth/token")
 [ "$code" = 400 ] && ok "認可コードは一度だけ" || ng "コードの再利用 $code"
 N=$(curl -sS -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' -d "{\"ids\":[\"$F\",\"$DIR\",\"$(python3 -c 'import uuid;print(uuid.uuid4())')\"]}" "$BASE/api/files/lookup" | j "sorted((f['name'], f['folder']) for f in d['files'])")
-echo "$N" | grep -q "hello.txt" && echo "$N" | grep -q "True" && ok "lookup（見られるものだけ）: $N" || ng "lookup $N"
+echo "$N" | has "hello.txt" && echo "$N" | has "True" && ok "lookup（見られるものだけ）: $N" || ng "lookup $N"
 code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOK" -X PUT --data x "$BASE/api/files/$DIR/upload?name=y.txt")
 [ "$code" = 403 ] && ok "トークンは読み取り専用" || ng "読み取り専用 $code"
 code=$(curl -sS -o /dev/null -w '%{http_code}' -u "x:$TOK" -X PROPFIND "$BASE/dav/")
@@ -138,14 +140,14 @@ RK=$(call "$A" -H 'Content-Type: application/json' -d '{"name":"mcp-ro","scopes"
 NT=$(rpc "$MK" '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | j "len(d['result']['tools'])")
 [ "$NT" -ge 15 ] && ok "tools/list（$NT 個）" || ng "tools/list $NT"
 DIRP=$(call "$A" "$BASE/api/files/$DIR" | j "d['path'].rstrip('/') + '/' + d['node']['name']")
-tool "$MK" write_file "{\"folder\":\"$DIRP\",\"name\":\"ai-memo.md\",\"content\":\"# AI のメモ\\nこんにちは\"}" | j "d['result']['content'][0]['text']" | grep -q "保存しました" && ok "write_file（パスで指定）"
-tool "$MK" read_file "{\"file\":\"$DIRP/ai-memo.md\"}" | j "d['result']['content'][0]['text']" | grep -q "こんにちは" && ok "read_file（テキスト）" || ng "read_file"
-tool "$MK" read_file "{\"file\":\"$DIRP/新規.pptx\"}" | j "d['result']['content'][0]['text']" | grep -q "スライド 1" && ok "read_file（pptx の文字を取り出す）" || ng "read_file pptx"
-tool "$MK" list_folder "{\"folder\":\"$DIR\"}" | j "d['result']['content'][0]['text']" | grep -q "ai-memo.md" && ok "list_folder（ID で指定）" || ng "list_folder"
-tool "$MK" search_files '{"query":"ai-memo"}' | j "d['result']['content'][0]['text']" | grep -q "ai-memo.md" && ok "search_files" || ng "search_files"
+tool "$MK" write_file "{\"folder\":\"$DIRP\",\"name\":\"ai-memo.md\",\"content\":\"# AI のメモ\\nこんにちは\"}" | j "d['result']['content'][0]['text']" | has "保存しました" && ok "write_file（パスで指定）"
+tool "$MK" read_file "{\"file\":\"$DIRP/ai-memo.md\"}" | j "d['result']['content'][0]['text']" | has "こんにちは" && ok "read_file（テキスト）" || ng "read_file"
+tool "$MK" read_file "{\"file\":\"$DIRP/新規.pptx\"}" | j "d['result']['content'][0]['text']" | has "スライド 1" && ok "read_file（pptx の文字を取り出す）" || ng "read_file pptx"
+tool "$MK" list_folder "{\"folder\":\"$DIR\"}" | j "d['result']['content'][0]['text']" | has "ai-memo.md" && ok "list_folder（ID で指定）" || ng "list_folder"
+tool "$MK" search_files '{"query":"ai-memo"}' | j "d['result']['content'][0]['text']" | has "ai-memo.md" && ok "search_files" || ng "search_files"
 [ "$(tool "$RK" write_file "{\"folder\":\"$DIR\",\"name\":\"x.md\",\"content\":\"x\"}" | j "d['result']['isError']")" = True ] && ok "読み取りのみのキーでは書けない" || ng "読み取りのみ"
-tool "$MK" call_api '{"method":"GET","path":"/api/me"}' | j "d['result']['content'][0]['text']" | grep -q "スモーク太郎" && ok "call_api" || ng "call_api"
-call "$A" "$BASE/api/files/$DIR/activity" | j "[e['via'] for e in d if e['name']=='ai-memo.md']" | grep -q mcp && ok "変更履歴の経路が mcp" || ng "経路"
+tool "$MK" call_api '{"method":"GET","path":"/api/me"}' | j "d['result']['content'][0]['text']" | has "スモーク太郎" && ok "call_api" || ng "call_api"
+call "$A" "$BASE/api/files/$DIR/activity" | j "[e['via'] for e in d if e['name']=='ai-memo.md']" | has mcp && ok "変更履歴の経路が mcp" || ng "経路"
 code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/mcp")
 [ "$code" = 401 ] && ok "キーなしは 401" || ng "MCP 認証 $code"
 [ "$(curl -sS "$BASE/api/endpoints" | j "len(d)")" -ge 30 ] && ok "API の一覧（/api/endpoints）" || ng "endpoints"
