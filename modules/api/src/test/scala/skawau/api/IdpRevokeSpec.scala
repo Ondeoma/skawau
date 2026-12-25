@@ -202,4 +202,8 @@ class IdpRevokeSpec extends sbirds.testkit.DbSuite("skawau") {
       _ <- e.sess.fromRequest(req).map(r => assert(r.isEmpty))
     } yield ()
   }
+
+  withEnv("値の変更の知らせで、名前・メールアドレス・画像をログインを待たずに合わせる") { e =>
+    login(e, "名前を変える人").flatMap(w => sbirds.testkit.IdpUpdatedCheck(xaFixture(), e.events, w.user.sub))
+  }
 }

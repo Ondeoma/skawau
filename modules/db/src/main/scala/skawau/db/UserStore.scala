@@ -6,6 +6,7 @@ import cats.syntax.all.*
 import doobie.*
 import doobie.implicits.*
 import doobie.postgres.implicits.*
+import sbirds.auth.IdpProfile
 import skawau.core.*
 import skawau.shared.*
 
@@ -34,9 +35,7 @@ final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa)
     sql"""insert into app_user (id, sub, name, email, avatar_url, idp_avatar_url, last_login_at)
           values (${UUID.randomUUID()}, $sub, $name, $email, $avatar, $avatar, now())
           on conflict (sub) do update set name = excluded.name, email = excluded.email,
-            avatar_url = case when app_user.avatar_key is not null and ${IdpAvatar.useLocal} then app_user.avatar_url
-                              else excluded.avatar_url end,
-            idp_avatar_url = excluded.idp_avatar_url,
+            ${IdpAvatar.Copied.setPicture(fr0"excluded.idp_avatar_url")},
             last_login_at = now(), idp_revoked_at = null, idp_revoked_reason = null
           returning id, sub, name, email, avatar_url, is_admin, disabled, quota_bytes""".query[User].unique
   )
@@ -76,6 +75,9 @@ final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa)
 
   /** IdP で戻す: IdP で止めた印だけを外す（管理者が付けた disabled は変えない）。 */
   def idpRestore(sub: String): IO[Unit] = tx(idp.restore(sub)).void
+
+  /** IdP で値が変わった: 名前・メールアドレス・アイコンの URL を合わせる（無い値は今のまま。知らない sub は何もしない）。 */
+  def updateFromIdp(sub: String, p: IdpProfile): IO[Unit] = tx(idp.update(sub, p, copied = true)).void
 
   /** IdP と照らし合わせる利用者の sub（開発用のログインは除く. 止めた人も含める）。 */
   def oidcSubs: IO[List[String]] = tx(idp.subs())
