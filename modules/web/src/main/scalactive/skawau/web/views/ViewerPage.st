@@ -37,7 +37,7 @@ def previewable(n: NodeDto): Boolean = FileKind.previewable(FileKind.kind(n.name
       <div class="row head">
         <span class="big">{{ FileOps.icon(n) }}</span>
         <div class="grow"><h1>{{ n.name }}</h1>
-          <div class="muted small">{{ Fmt.bytes(n.size) }}・{{ Fmt.dateTime(n.updatedAt) }}・所有者 {{ n.owner.name }}</div></div>
+          <div class="muted small">{{ Fmt.bytes(n.size) }}・<span :title="Fmt.dateTime(n.updatedAt)">{{ Fmt.at(n.updatedAt) }}</span>・所有者 {{ n.owner.name }}</div></div>
         <button @click="FileOps.download(n)">⬇️ ダウンロード</button>
         <button v-if="n.parentId.isDefined" @click='Router.go("/files/" + n.parentId.get)'>📁 フォルダを開く</button>
         <button v-if="n.perm == Perm.Owner" @click="Store.shareFor := Some(n)">👥 共有</button>

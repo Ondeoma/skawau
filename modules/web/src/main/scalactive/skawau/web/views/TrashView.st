@@ -48,7 +48,7 @@ def total(s: State) = s.items.mapC(xs => if (xs.isEmpty) "" else s"${xs.size}件
               <span class="muted small">{{ Fmt.bytes(t.size) }}</span></div></td>
             <td class="small muted hide-sp">{{ t.originalPath }}</td>
             <td class="small muted hide-sp">{{ t.deletedBy.map(_.name).getOrElse("") }}</td>
-            <td class="small muted nowrap">{{ Fmt.ago(t.deletedAt) }}</td>
+            <td class="small muted nowrap" :title="Fmt.dateTime(t.deletedAt)">{{ Fmt.ago(t.deletedAt) }}</td>
             <td class="nowrap"><button class="small" @click="restore(t)">元に戻す</button>
               <button class="small danger" @click="purge(t)">完全に削除</button></td>
           </tr>

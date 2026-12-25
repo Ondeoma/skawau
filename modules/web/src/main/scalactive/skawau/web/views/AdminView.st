@@ -60,7 +60,7 @@ def facts(s: State) = s.stats.mapC(_.toList.flatMap(x => List(
               <td class="small hide-sp">{{ u.email.getOrElse("") }}</td>
               <td class="small hide-sp">{{ u.groups.mkString(", ") }}</td>
               <td class="small nowrap">{{ usage(u) }} <button class="ghost small" title="容量の上限" @click="setQuota(s, u)">✏️</button></td>
-              <td class="small hide-sp">{{ u.lastLoginAt.map(Fmt.ago).getOrElse("") }}</td>
+              <td class="small hide-sp" :title='u.lastLoginAt.map(Fmt.dateTime).getOrElse("")'>{{ u.lastLoginAt.map(Fmt.ago).getOrElse("") }}</td>
               <td><input type="checkbox" :checked="u.isAdmin" :disabled="me(u)" @change="update(s, u, UpdateUserReq(Some(event.checked), None, None))"></td>
               <td><input type="checkbox" :checked="u.disabled" :disabled="me(u)" @change="update(s, u, UpdateUserReq(None, Some(event.checked), None))"> <span v-if="u.idpRevoked" class="badge" title="IdP（sruru）で使えなくなっています。IdP で戻すと自動で使えるようになります">IdP で停止中</span></td>
             </tr>

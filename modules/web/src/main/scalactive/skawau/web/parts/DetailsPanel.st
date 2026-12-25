@@ -122,7 +122,7 @@ def share(props: Props): Unit = Store.shareFor := props.node.v
       <div v-for="v in s.versions" :key="v.id" class="item">
         <div class="grow">
           <b>版 {{ v.version }}</b><span v-if="v.current" class="badge">今の版</span>
-          <div class="muted small">{{ Fmt.dateTime(v.createdAt) }}・{{ v.author.map(_.name).getOrElse("") }}・{{ Fmt.bytes(v.size) }}</div>
+          <div class="muted small"><span :title="Fmt.dateTime(v.createdAt)">{{ Fmt.at(v.createdAt) }}</span>・{{ v.author.map(_.name).getOrElse("") }}・{{ Fmt.bytes(v.size) }}</div>
         </div>
         <a class="btn small" :href="versionUrl(props, v)" download>⬇️</a>
         <button v-if="!v.current && canEdit(props).v" class="small" @click="restore(props, v)">戻す</button>

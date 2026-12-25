@@ -2,7 +2,7 @@
 import skawau.web.*
 import skawau.shared.*
 import org.scalajs.dom
-import skawau.web.parts.{Avatar, PushToggle}
+import skawau.web.parts.{Avatar, PushToggle, TimeSettings}
 
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 import scala.util.{Failure, Success}
@@ -96,6 +96,7 @@ def hasError(s: State) = s.error.mapC(_.nonEmpty)
       <p class="muted small">容量: {{ quota }}</p>
       <div class="field"><span>画面の色</span>
         <div class="chips"><button v-for="t in Theme.options" :class="themeChip(t._1)" @click="Theme.set(t._1)">{{ t._2 }}</button></div></div>
+      <TimeSettings />
     </section>
 
     <section class="panel">
@@ -152,7 +153,7 @@ def hasError(s: State) = s.error.mapC(_.nonEmpty)
           <tbody>
             <tr v-for="k in s.keys" :key="k.id">
               <td>{{ k.name }}</td><td><code class="small">{{ k.prefix }}…</code></td><td class="small">{{ scopes(k) }}</td>
-              <td class="small muted hide-sp">{{ k.lastUsedAt.map(Fmt.ago).getOrElse("未使用") }}</td>
+              <td class="small muted hide-sp" :title='k.lastUsedAt.map(Fmt.dateTime).getOrElse("")'>{{ k.lastUsedAt.map(Fmt.ago).getOrElse("未使用") }}</td>
               <td class="small muted hide-sp">{{ k.expiresAt.map(Fmt.dateTime).getOrElse("なし") }}</td>
               <td><button class="small danger" @click="revoke(s, k)">失効</button></td>
             </tr>
